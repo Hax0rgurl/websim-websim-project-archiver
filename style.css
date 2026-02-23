@@ -311,6 +311,32 @@ button.danger:hover {
     font-family: monospace;
 }
 
+.verbose-log {
+    margin-top: 0.5rem;
+    padding: 0.5rem;
+    background: rgba(0,0,0,0.3);
+    border-radius: 4px;
+    font-family: monospace;
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    max-height: 150px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    display: none; /* Hidden by default until populated */
+}
+
+.verbose-log.active {
+    display: block;
+}
+
+.log-entry {
+    margin-bottom: 2px;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+.log-entry.error { color: var(--error); }
+.log-entry.warn { color: var(--warning); }
+.log-entry.success { color: var(--success); }
+
 /* History Panel */
 .history-panel {
     position: fixed;

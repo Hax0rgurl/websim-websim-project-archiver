@@ -34,6 +34,9 @@
             <button id="clear-cache-btn" class="danger" title="Clear Database & Resume Cache">Clear Cache</button>
             <button id="history-btn" class="secondary">View DB</button>
         </div>
+        <div id="auth-status" style="display:none; background:rgba(34,197,94,0.1); color:var(--success); padding:0.5rem 1.5rem; border-bottom:1px solid var(--border); font-size:0.85rem; text-align:center;">
+            🔒 Authenticated: Private & Unlisted projects will be included.
+        </div>
     </header>
 
     <!-- History Modal -->
@@ -86,7 +89,7 @@
                 </div>
                 <div class="setting-group checkbox-group">
                     <input type="checkbox" id="skip-forks">
-                    <label for="skip-forks" style="cursor:pointer">Skip Forks</label>
+                    <label for="skip-forks" style="cursor:pointer">Skip My Forks</label>
                 </div>
                 <div class="setting-group checkbox-group">
                     <input type="checkbox" id="include-history" checked>

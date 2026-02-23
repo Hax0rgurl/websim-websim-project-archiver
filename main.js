@@ -19,7 +19,8 @@ const CONCURRENCY_LIMIT = 3; // Number of simultaneous project fetches
 const PROJECT_TIMEOUT_MS = 1000 * 60 * 10; // 10 Minutes max per project (Increased)
 const REVISION_TIMEOUT_MS = 1000 * 45; // 45 Seconds max per revision attempt
 const BATCH_SIZE_LIMIT = 450 * 1024 * 1024; // 450MB
-const PROJECT_SPLIT_LIMIT = 300 * 1024 * 1024; // 300MB
+// Removed split limit for Individual mode as requested ("ONE folder")
+// const PROJECT_SPLIT_LIMIT = 300 * 1024 * 1024; 
 
 // --- Batch Management ---
 // Handles thread-safe access to the shared zip for Batch Mode
@@ -191,6 +192,14 @@ async function checkUserAuth() {
             meBtn.className = "secondary";
             meBtn.onclick = handleMeClick;
         }
+    }
+    
+    // Update Global Auth Banner
+    const authBanner = document.getElementById('auth-status');
+    if (usernameInput.classList.contains('verified')) {
+        authBanner.style.display = 'block';
+    } else {
+        authBanner.style.display = 'none';
     }
 }
 
@@ -525,21 +534,43 @@ const createProjectElement = (project) => {
     const el = document.createElement('div');
     el.className = 'project-item';
     el.id = `proj-${safeId}`;
+    // Flex-direction column to accommodate logs
+    el.style.flexDirection = 'column';
+    el.style.alignItems = 'stretch';
+    
     el.innerHTML = `
-        <div class="status-icon pending" id="icon-${safeId}">●</div>
-        <div class="project-info">
-            <span class="project-name">${safeTitle}</span>
-            <div class="project-meta">
-                <span>/${safeSlug}</span>
-                <span id="log-${safeId}" class="log-msg">Waiting...</span>
+        <div style="display:flex; align-items:center; gap:1rem;">
+            <div class="status-icon pending" id="icon-${safeId}">●</div>
+            <div class="project-info">
+                <span class="project-name">${safeTitle}</span>
+                <div class="project-meta">
+                    <span>/${safeSlug}</span>
+                    <span id="log-${safeId}" class="log-msg">Waiting...</span>
+                </div>
+            </div>
+            <div class="project-actions">
+                <button id="skip-rev-${safeId}" class="skip-btn" style="display:none;">Skip Rev</button>
+                <button id="skip-proj-${safeId}" class="skip-btn danger" style="display:none;">Skip Proj</button>
             </div>
         </div>
-        <div class="project-actions">
-            <button id="skip-rev-${safeId}" class="skip-btn" style="display:none;">Skip Rev</button>
-            <button id="skip-proj-${safeId}" class="skip-btn danger" style="display:none;">Skip Proj</button>
-        </div>
+        <div id="verbose-${safeId}" class="verbose-log"></div>
     `;
     return el;
+};
+
+const logToUI = (projectId, message, type = 'info') => {
+    const container = document.getElementById(`verbose-${projectId}`);
+    if (!container) return;
+    
+    container.classList.add('active');
+    
+    const entry = document.createElement('div');
+    entry.className = `log-entry ${type}`;
+    const time = new Date().toLocaleTimeString().split(' ')[0];
+    entry.textContent = `[${time}] ${message}`;
+    
+    container.appendChild(entry);
+    container.scrollTop = container.scrollHeight;
 };
 
 const updateStatus = (projectId, status, msg) => {
@@ -557,6 +588,10 @@ const updateStatus = (projectId, status, msg) => {
 
     icon.textContent = status === 'done' ? '✓' : (status === 'error' ? '!' : (status === 'warning' ? '⚠' : '●'));
     log.textContent = msg;
+    
+    // Also log to verbose
+    if (status === 'error') logToUI(projectId, msg, 'error');
+    else if (status === 'warning') logToUI(projectId, msg, 'warn');
 };
 
 // --- Core Logic ---
@@ -600,8 +635,6 @@ async function processProject(project, username, options) {
     } else {
         // Individual Mode Writer
         let localZip = new JSZip();
-        let localSize = 0;
-        let localPart = 1;
         
         writer = {
             add: async (pathPrefix, files) => {
@@ -611,43 +644,27 @@ async function processProject(project, username, options) {
                     folder.file(p, c);
                     addedSize += c.byteLength;
                 }
-                localSize += addedSize;
-
                 // Update stats
                 totalProcessedBytes += addedSize;
                 statSize.textContent = formatBytes(totalProcessedBytes);
-                
-                // History Split Check (Only for Individual Mode)
-                if (localSize > PROJECT_SPLIT_LIMIT) {
-                    await writer.flushPart(false);
-                }
             },
-            flushPart: async (isFinal, commitLogData) => {
-                if (commitLogData) localZip.file("commit_log_part.txt", commitLogData);
-                
-                const suffix = (localPart === 1 && isFinal) ? '' : `_part${localPart}`;
-                const zipToSave = localZip; // Capture current
-                const pNum = localPart;
-
-                zipQueue.add(async () => {
-                    const blob = await zipToSave.generateAsync({ type: "blob" });
-                    const a = document.createElement('a');
-                    a.href = URL.createObjectURL(blob);
-                    a.download = `${username}_${project.slug || project.id}${suffix}.zip`;
-                    a.click();
-                    URL.revokeObjectURL(a.href);
-                }, isFinal ? uiId : null);
-
-                if (!isFinal) {
-                    localPart++;
-                    localZip = new JSZip(); // Reset
-                    localSize = 0;
-                }
-            },
+            // Removed intermediate flushing to ensure single file
             finalize: async (commitLogData, restoreScript) => {
                 if (commitLogData) localZip.file("commit_log.txt", commitLogData);
                 if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
-                await writer.flushPart(true);
+                
+                // Final save
+                zipQueue.add(async () => {
+                    logToUI(uiId, "Generating Final ZIP...", "success");
+                    const blob = await localZip.generateAsync({ type: "blob" });
+                    logToUI(uiId, `ZIP Created (${formatBytes(blob.size)}). Saving...`, "success");
+                    
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `${username}_${project.slug || project.id}.zip`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                }, uiId);
             }
         };
     }
@@ -793,10 +810,13 @@ async function processProject(project, username, options) {
 
                             // 2. Fetch Assets (if not skipped)
                             if (!skipAssets) {
+                                logToUI(uiId, `Rev ${vNum}: Fetching asset list & HTML...`);
                                 const [assetList, htmlContent] = await Promise.all([
                                     getAssets(project.id, vNum, signal),
                                     getProjectHtml(project.id, vNum, signal)
                                 ]);
+                                
+                                if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
                                 const assetFiles = await processAssets(assetList, project.id, vNum, signal);
                                 Object.assign(files, assetFiles);
                                 
@@ -852,8 +872,13 @@ async function processProject(project, username, options) {
                             }
                             
                             if (!success && attempts < 3 && !isSkipRev && !isSkipProj) {
-                                updateStatus(uiId, 'warning', `Retrying Rev ${vNum}...`);
+                                const msg = `Retrying Rev ${vNum} (Attempt ${attempts + 1}). Reason: ${revError.message}`;
+                                updateStatus(uiId, 'warning', `Retry ${vNum}...`);
+                                logToUI(uiId, msg, 'warn');
                                 await new Promise(r => setTimeout(r, 2000));
+                            }
+                            if (attempts >= 3) {
+                                logToUI(uiId, `Failed Rev ${vNum} after 3 attempts. Skipping.`, 'error');
                             }
                         }
                     } finally {
@@ -984,7 +1009,9 @@ function loadSettings() {
         if (s.downloadMode) downloadModeInput.value = s.downloadMode;
         if (s.promptMode) document.getElementById('prompt-mode').value = s.promptMode;
         if (s.delay) delayInput.value = s.delay;
+        // Default to false (unchecked) so we include user's own forks by default
         if (s.skipForks !== undefined) skipForksInput.checked = s.skipForks;
+        else skipForksInput.checked = false;
         if (s.includeHistory !== undefined) includeHistoryInput.checked = s.includeHistory;
         if (s.skipArchived !== undefined) skipArchivedInput.checked = s.skipArchived;
     } catch(e) {
