@@ -147,7 +147,8 @@ const statDbTotal = document.getElementById('stat-db-total');
 const statDbArchived = document.getElementById('stat-db-archived');
 const statDbPending = document.getElementById('stat-db-pending');
 const statSize = document.getElementById('stat-size');
-const exportDbBtn = document.getElementById('export-db-btn');
+const downloadDbBtn = document.getElementById('download-db-btn');
+const clearCacheBtn = document.getElementById('clear-cache-btn');
 
 // Settings Elements
 const dateStartInput = document.getElementById('date-start');
@@ -235,15 +236,45 @@ clearHistoryBtn.addEventListener('click', async () => {
     }
 });
 
-exportDbBtn.addEventListener('click', async () => {
+const downloadDatabase = async () => {
     const all = await getAllProjects();
+    if (all.length === 0) {
+        alert("Database is empty.");
+        return;
+    }
     const blob = new Blob([JSON.stringify(all, null, 2)], {type : 'application/json'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `websim_archive_db_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
-});
+};
+
+if (downloadDbBtn) downloadDbBtn.addEventListener('click', downloadDatabase);
+
+const clearCache = async () => {
+    if (!confirm("Are you sure you want to clear the entire Project Database and Resume Cache?\n\nThis will reset your 'Archived' status for all projects.")) {
+        return;
+    }
+    
+    // 1. Clear IndexedDB
+    await clearDB();
+    
+    // 2. Clear LocalStorage Resume Keys
+    const username = usernameInput.value.trim().replace('@', '');
+    if (username) clearResumeState(username);
+    
+    // 3. Reset UI
+    projectListEl.innerHTML = '';
+    processedSessionCount = 0;
+    totalProcessedBytes = 0;
+    statSize.textContent = '0 Bytes';
+    
+    await updateDbStats();
+    alert("Cache cleared.");
+};
+
+if (clearCacheBtn) clearCacheBtn.addEventListener('click', clearCache);
 
 // --- Resume Helper ---
 const getResumeKey = (user) => `websim_archiver_resume_${user}`;

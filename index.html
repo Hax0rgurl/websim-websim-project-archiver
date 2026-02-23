@@ -26,7 +26,10 @@
             <button id="start-btn">Start Backup</button>
             <button id="resume-btn" class="secondary" style="display:none;" title="Resume from last saved position">Resume</button>
             <button id="stop-btn" class="stop" disabled>Stop</button>
-            <button id="history-btn" class="secondary">History</button>
+            <div class="separator" style="width:1px; height:24px; background:var(--border); margin:0 0.5rem;"></div>
+            <button id="download-db-btn" class="secondary" title="Download Database as JSON">Download DB</button>
+            <button id="clear-cache-btn" class="danger" title="Clear Database & Resume Cache">Clear Cache</button>
+            <button id="history-btn" class="secondary">View DB</button>
         </div>
     </header>
 
@@ -49,7 +52,6 @@
         <div class="settings-panel">
              <div style="margin-bottom: 1rem; padding-bottom:1rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
                 <span style="font-weight:600; color:var(--text-dim); font-size:0.9rem;">CONFIGURATION</span>
-                <button id="export-db-btn" class="secondary" style="font-size:0.8rem; padding:0.25rem 0.5rem;">Export Database (JSON)</button>
             </div>
             <div class="settings-grid">
                 <div class="setting-group">

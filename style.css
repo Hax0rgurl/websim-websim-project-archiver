@@ -141,6 +141,14 @@ button.stop {
   background: var(--error);
 }
 
+button.danger {
+  background: var(--error);
+  color: white;
+}
+button.danger:hover {
+  background: #dc2626;
+}
+
 .main-content {
   flex: 1;
   padding: 1.5rem;
