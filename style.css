@@ -120,6 +120,14 @@ input {
   min-width: 200px;
 }
 
+input.verified {
+  border-color: var(--success);
+  background-color: rgba(34, 197, 94, 0.1);
+  color: var(--success);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--success);
+}
+
 button {
   background: var(--primary);
   color: white;

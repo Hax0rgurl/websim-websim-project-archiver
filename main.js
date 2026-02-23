@@ -141,6 +141,75 @@ const zipQueue = {
 const usernameInput = document.getElementById('username');
 const meBtn = document.getElementById('me-btn');
 const startBtn = document.getElementById('start-btn');
+
+// --- Auth / User State ---
+let cachedCurrentUser = null;
+
+async function checkUserAuth() {
+    const val = usernameInput.value.trim().replace(/^@/, '');
+    if (!val) {
+        usernameInput.classList.remove('verified');
+        if (meBtn) {
+            meBtn.textContent = "Me";
+            meBtn.className = "secondary";
+            meBtn.onclick = handleMeClick;
+        }
+        return;
+    }
+
+    // Lazy load user
+    if (!cachedCurrentUser) {
+        try {
+            cachedCurrentUser = await window.websim.getCurrentUser();
+        } catch(e) { /* ignore */ }
+    }
+
+    if (cachedCurrentUser && cachedCurrentUser.username.toLowerCase() === val.toLowerCase()) {
+        // Verified
+        usernameInput.classList.add('verified');
+        if (meBtn) {
+            meBtn.textContent = "Clear";
+            meBtn.className = "secondary"; // Keep secondary but maybe distinct style?
+            meBtn.onclick = () => {
+                usernameInput.value = '';
+                usernameInput.readOnly = false;
+                usernameInput.classList.remove('verified');
+                usernameInput.focus();
+                checkUserAuth();
+            };
+        }
+        // "Lock it in" logic requested by user:
+        // We don't want to interrupt typing "Adamant" if user is "Adam", 
+        // but the user explicitly asked to "lock it in".
+        // A compromise: We only visually lock it. 
+        // If they keep typing, it unlocks (handled by next input event).
+    } else {
+        // Not verified or mismatch
+        usernameInput.classList.remove('verified');
+        if (meBtn) {
+            meBtn.textContent = "Me";
+            meBtn.className = "secondary";
+            meBtn.onclick = handleMeClick;
+        }
+    }
+}
+
+async function handleMeClick() {
+    try {
+        const user = await window.websim.getCurrentUser();
+        if (user && user.username) {
+            usernameInput.value = user.username;
+            usernameInput.dispatchEvent(new Event('change'));
+            usernameInput.dispatchEvent(new Event('input'));
+        } else {
+            alert("Could not detect logged in user.");
+        }
+    } catch(e) {
+        console.warn("Me-button error:", e);
+    }
+}
+
+usernameInput.addEventListener('input', checkUserAuth);
 const resumeBtn = document.getElementById('resume-btn');
 const stopBtn = document.getElementById('stop-btn');
 const projectListEl = document.getElementById('project-list');
@@ -277,20 +346,9 @@ const clearCache = async () => {
 
 if (clearCacheBtn) clearCacheBtn.addEventListener('click', clearCache);
 
+// Initialize Me Button
 if (meBtn) {
-    meBtn.addEventListener('click', async () => {
-        try {
-            const user = await window.websim.getCurrentUser();
-            if (user && user.username) {
-                usernameInput.value = user.username;
-                usernameInput.dispatchEvent(new Event('change'));
-            } else {
-                alert("Could not detect logged in user.");
-            }
-        } catch(e) {
-            console.warn("Me-button error:", e);
-        }
-    });
+    meBtn.onclick = handleMeClick;
 }
 
 // --- Resume Helper ---

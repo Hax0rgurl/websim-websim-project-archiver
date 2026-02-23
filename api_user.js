@@ -9,7 +9,7 @@ export async function getUserProjects(username, cursor = null) {
     try {
         // We can safely access window.websim here
         const currentUser = await window.websim.getCurrentUser();
-        if (currentUser && currentUser.username === username) {
+        if (currentUser && currentUser.username.toLowerCase() === username.toLowerCase()) {
             console.log(`[API-User] 🔒 Authenticated as ${username}. Requesting all visibility levels.`);
             params.set('visibility', 'all');
             params.set('include_private', 'true');
