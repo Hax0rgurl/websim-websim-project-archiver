@@ -8,7 +8,8 @@
     <script type="importmap">
     {
         "imports": {
-            "jszip": "https://esm.sh/jszip@3.10.1"
+            "jszip": "https://esm.sh/jszip@3.10.1",
+            "idb": "https://esm.sh/idb@7.1.1"
         }
     }
     </script>
@@ -46,6 +47,10 @@
 
     <div class="main-content">
         <div class="settings-panel">
+             <div style="margin-bottom: 1rem; padding-bottom:1rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-weight:600; color:var(--text-dim); font-size:0.9rem;">CONFIGURATION</span>
+                <button id="export-db-btn" class="secondary" style="font-size:0.8rem; padding:0.25rem 0.5rem;">Export Database (JSON)</button>
+            </div>
             <div class="settings-grid">
                 <div class="setting-group">
                     <label for="date-start">Start Date</label>
@@ -91,16 +96,20 @@
 
         <div class="stats-bar">
             <div class="stat-card">
-                <span class="stat-val" id="stat-total">0</span>
-                <span class="stat-label">Projects Found</span>
+                <span class="stat-val" id="stat-db-total">0</span>
+                <span class="stat-label">Database Total</span>
             </div>
             <div class="stat-card">
-                <span class="stat-val" id="stat-processed">0</span>
-                <span class="stat-label">Processed</span>
+                <span class="stat-val" id="stat-db-archived" style="color:var(--success)">0</span>
+                <span class="stat-label">Archived (Saved)</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-val" id="stat-db-pending" style="color:var(--warning)">0</span>
+                <span class="stat-label">Pending / Error</span>
             </div>
             <div class="stat-card">
                 <span class="stat-val" id="stat-size">0 Bytes</span>
-                <span class="stat-label">Archive Size (Est)</span>
+                <span class="stat-label">Session Download</span>
             </div>
         </div>
 

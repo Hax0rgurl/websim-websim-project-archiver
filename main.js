@@ -3,14 +3,14 @@ import { getAllUserProjectsGenerator } from './api_user.js';
 import { getProjectHtml } from './api_html.js';
 import { getAssets, processAssets } from './api_assets.js';
 import { getAllProjectRevisions, getProjectById, getRevisionDetails } from './api_project.js';
-import { addToCatalog, isArchived, getCatalogAsArray, clearCatalog } from './catalog.js';
+import { upsertProject, updateProjectStatus, getProjectCounts, getAllProjects, isProjectArchived, initDB, clearDB } from './db.js';
 
 // --- State ---
 const SETTINGS_KEY = 'websim_archiver_settings';
 let isRunning = false;
 let stopRequested = false;
-let foundProjects = [];
-let processedCount = 0;
+let currentUsername = '';
+let processedSessionCount = 0;
 let totalProcessedBytes = 0;
 const projectSignals = {}; // Map<projectId, { skip: Function }>
 
@@ -143,9 +143,11 @@ const startBtn = document.getElementById('start-btn');
 const resumeBtn = document.getElementById('resume-btn');
 const stopBtn = document.getElementById('stop-btn');
 const projectListEl = document.getElementById('project-list');
-const statTotal = document.getElementById('stat-total');
-const statProcessed = document.getElementById('stat-processed');
+const statDbTotal = document.getElementById('stat-db-total');
+const statDbArchived = document.getElementById('stat-db-archived');
+const statDbPending = document.getElementById('stat-db-pending');
 const statSize = document.getElementById('stat-size');
+const exportDbBtn = document.getElementById('export-db-btn');
 
 // Settings Elements
 const dateStartInput = document.getElementById('date-start');
@@ -164,27 +166,56 @@ const clearHistoryBtn = document.getElementById('clear-history-btn');
 const historyListEl = document.getElementById('history-list');
 const historyStatsEl = document.getElementById('history-stats');
 
-// --- History Logic ---
-const renderHistory = () => {
-    const items = getCatalogAsArray();
-    historyStatsEl.textContent = `${items.length} projects archived`;
+// --- History/DB Logic ---
+const updateDbStats = async () => {
+    if (!currentUsername) return;
+    const counts = await getProjectCounts(currentUsername);
+    statDbTotal.textContent = counts.total;
+    statDbArchived.textContent = counts.done;
+    statDbPending.textContent = `${counts.pending} (${counts.error} Err)`;
+    
+    // Also update history panel stats text if open
+    historyStatsEl.textContent = `${counts.done} / ${counts.total} archived`;
+};
+
+const renderHistory = async () => {
+    const items = await getAllProjects(currentUsername || undefined);
+    // Sort by timestamp desc
+    items.sort((a,b) => b.timestamp - a.timestamp);
+    
+    historyStatsEl.textContent = `${items.length} projects in DB`;
     historyListEl.innerHTML = items.length === 0 
-        ? '<div style="padding:2rem; text-align:center; color:var(--text-dim)">No history found.</div>' 
+        ? '<div style="padding:2rem; text-align:center; color:var(--text-dim)">Database is empty.</div>' 
         : '';
     
-    items.forEach(item => {
+    // Limit render to last 100 to avoid freezing
+    const renderLimit = 100;
+    
+    items.slice(0, renderLimit).forEach(item => {
         const div = document.createElement('div');
         div.className = 'history-item';
         const dateStr = new Date(item.timestamp).toLocaleString();
+        const statusClass = item.status === 'done' ? 'done' : (item.status === 'error' ? 'error' : 'pending');
         div.innerHTML = `
             <div class="history-item-info">
-                <strong>${item.title}</strong>
-                <span class="history-item-date">${item.username} / ${item.slug} • ${dateStr}</span>
+                <strong>${item.title || item.slug}</strong>
+                <span class="history-item-date">${item.username} / ${item.slug} • ${item.status.toUpperCase()} • ${dateStr}</span>
             </div>
-            <div class="status-icon done" style="width:20px; height:20px; font-size:0.7rem;">✓</div>
+            <div class="status-icon ${statusClass}" style="width:20px; height:20px; font-size:0.7rem;">
+                ${item.status === 'done' ? '✓' : (item.status === 'error' ? '!' : '●')}
+            </div>
         `;
         historyListEl.appendChild(div);
     });
+    
+    if (items.length > renderLimit) {
+         const more = document.createElement('div');
+         more.style.padding = '1rem';
+         more.style.textAlign = 'center';
+         more.style.color = 'var(--text-dim)';
+         more.textContent = `...and ${items.length - renderLimit} more`;
+         historyListEl.appendChild(more);
+    }
 };
 
 historyBtn.addEventListener('click', () => {
@@ -196,11 +227,22 @@ closeHistoryBtn.addEventListener('click', () => {
     historyPanel.classList.add('hidden');
 });
 
-clearHistoryBtn.addEventListener('click', () => {
-    if(confirm('Clear all local download history? Processing will restart from scratch.')) {
-        clearCatalog();
+clearHistoryBtn.addEventListener('click', async () => {
+    if(confirm('Clear the entire database? This forgets which projects you have already archived.')) {
+        await clearDB();
+        await updateDbStats();
         renderHistory();
     }
+});
+
+exportDbBtn.addEventListener('click', async () => {
+    const all = await getAllProjects();
+    const blob = new Blob([JSON.stringify(all, null, 2)], {type : 'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `websim_archive_db_${new Date().toISOString().split('T')[0]}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
 });
 
 // --- Resume Helper ---
@@ -423,6 +465,10 @@ async function processProject(project, username, options) {
     
     const { mode, includeHistory, promptMode } = options;
     const uiId = project.id; 
+
+    // Update DB status to processing
+    await updateProjectStatus(project.id, 'processing');
+    updateStatus(uiId, 'loading', 'Starting...');
 
     const skipAssets = (promptMode === 'only');
     const savePrompts = (promptMode !== 'none');
@@ -718,9 +764,9 @@ async function processProject(project, username, options) {
             if (skipAssets) {
                 updateStatus(uiId, 'done', 'Meta Saved (JSON)');
                 if (mode === 'individual') await writer.finalize();
-                processedCount++;
-                statProcessed.textContent = processedCount;
-                addToCatalog(project);
+                processedSessionCount++;
+                await updateProjectStatus(project.id, 'done');
+                await updateDbStats();
                 return;
             }
             
@@ -753,13 +799,15 @@ async function processProject(project, username, options) {
             }
         }
 
-        processedCount++;
-        statProcessed.textContent = processedCount;
-        addToCatalog(project);
+        processedSessionCount++;
+        await updateProjectStatus(project.id, 'done');
+        await updateDbStats();
 
     } catch (e) {
         console.error(`[Main] Error processing ${project.slug}:`, e);
         updateStatus(uiId, 'error', e.message.includes("Timeout") ? "Timed Out" : "Failed");
+        await updateProjectStatus(project.id, 'error', e.message);
+        await updateDbStats();
         throw e; // Propagate for concurrency pool
     } finally {
         const skipBtn = document.getElementById(`skip-rev-${uiId}`);
@@ -806,6 +854,9 @@ async function startBackup(isResume = false) {
     saveSettings();
     const username = usernameInput.value.trim().replace('@', '');
     if (!username) return alert('Please enter a username');
+    
+    currentUsername = username;
+    await initDB();
 
     // Read Settings
     const mode = downloadModeInput.value;
@@ -823,7 +874,6 @@ async function startBackup(isResume = false) {
     // Reset UI & Resume Logic
     isRunning = true;
     stopRequested = false;
-    foundProjects = [];
     
     let startCursor = null;
 
@@ -831,20 +881,21 @@ async function startBackup(isResume = false) {
         const resumeData = JSON.parse(localStorage.getItem(getResumeKey(username)) || '{}');
         if (resumeData.cursor) {
             startCursor = resumeData.cursor;
-            processedCount = resumeData.processedCount || 0;
+            processedSessionCount = resumeData.processedCount || 0;
             totalProcessedBytes = resumeData.totalBytes || 0;
             statSize.textContent = formatBytes(totalProcessedBytes);
-            console.log(`[Main] Resuming from cursor: ${startCursor} (Previously processed: ${processedCount})`);
+            console.log(`[Main] Resuming from cursor: ${startCursor} (Previously processed: ${processedSessionCount})`);
         }
     } else {
-        processedCount = 0;
+        processedSessionCount = 0;
         totalProcessedBytes = 0;
         clearResumeState(username);
         projectListEl.innerHTML = '';
-        statTotal.textContent = '0';
-        statProcessed.textContent = '0';
         statSize.textContent = '0 Bytes';
     }
+    
+    // Initial Stat Load
+    await updateDbStats();
 
     if (mode === 'batch') {
         batchManager.init(username, startBtn);
@@ -861,7 +912,7 @@ async function startBackup(isResume = false) {
     
     try {
         const onCursorSaved = (nextCursor) => {
-            saveResumeState(username, nextCursor, processedCount);
+            saveResumeState(username, nextCursor, processedSessionCount);
         };
 
         const generator = getAllUserProjectsGenerator(username, startCursor, onCursorSaved);
@@ -880,8 +931,9 @@ async function startBackup(isResume = false) {
                 continue;
             }
 
-            foundProjects.push(project);
-            statTotal.textContent = foundProjects.length;
+            // Sync with DB immediately
+            await upsertProject(project);
+            await updateDbStats();
             
             const el = createProjectElement(project);
             projectListEl.appendChild(el);
@@ -891,10 +943,11 @@ async function startBackup(isResume = false) {
                 continue;
             }
 
-            if (skipArchived && isArchived(project.id)) {
-                updateStatus(project.id, 'done', 'Skipped (Archived)');
-                processedCount++; // Count archived as processed for stats
-                statProcessed.textContent = processedCount;
+            // Check DB status for skipping
+            const isDone = await isProjectArchived(project.id);
+
+            if (skipArchived && isDone) {
+                updateStatus(project.id, 'done', 'Skipped (In DB)');
                 continue;
             }
 
@@ -939,7 +992,6 @@ async function startBackup(isResume = false) {
 
         // Wait for remaining
         if (activeTasks.size > 0) {
-            statTotal.textContent = `${foundProjects.length} (Finishing...)`;
             await Promise.allSettled(activeTasks);
         }
 
@@ -965,7 +1017,7 @@ async function finishBackup(mode) {
     usernameInput.disabled = false;
 
     if (mode === 'individual') {
-        alert(`Done! Processed ${processedCount} projects.`);
+        alert(`Done! Processed ${processedSessionCount} projects in this session.`);
         return;
     }
 
@@ -990,3 +1042,4 @@ stopBtn.addEventListener('click', () => {
 
 loadSettings();
 checkResumeState();
+initDB();
