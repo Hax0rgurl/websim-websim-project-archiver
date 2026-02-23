@@ -11,6 +11,7 @@ let isRunning = false;
 let stopRequested = false;
 let foundProjects = [];
 let processedCount = 0;
+let totalProcessedBytes = 0;
 const projectSignals = {}; // Map<projectId, { skip: Function }>
 
 // Limits
@@ -230,6 +231,7 @@ const saveResumeState = (user, cursor, count) => {
     localStorage.setItem(getResumeKey(user), JSON.stringify({
         cursor,
         processedCount: count,
+        totalBytes: totalProcessedBytes,
         timestamp: Date.now()
     }));
 };
@@ -432,6 +434,12 @@ async function processProject(project, username, options) {
     if (mode === 'batch') {
         writer = {
             add: async (pathPrefix, files) => {
+                // Update stats
+                let added = 0;
+                for(const f of Object.values(files)) added += f.byteLength;
+                totalProcessedBytes += added;
+                statSize.textContent = formatBytes(totalProcessedBytes);
+
                 await batchManager.addFiles(`${username}/${pathPrefix}`, files);
             },
             savePart: async (data, suffix) => { /* Managed by batchManager internally */ }
@@ -451,6 +459,10 @@ async function processProject(project, username, options) {
                     addedSize += c.byteLength;
                 }
                 localSize += addedSize;
+
+                // Update stats
+                totalProcessedBytes += addedSize;
+                statSize.textContent = formatBytes(totalProcessedBytes);
                 
                 // History Split Check (Only for Individual Mode)
                 if (localSize > PROJECT_SPLIT_LIMIT) {
@@ -820,10 +832,13 @@ async function startBackup(isResume = false) {
         if (resumeData.cursor) {
             startCursor = resumeData.cursor;
             processedCount = resumeData.processedCount || 0;
+            totalProcessedBytes = resumeData.totalBytes || 0;
+            statSize.textContent = formatBytes(totalProcessedBytes);
             console.log(`[Main] Resuming from cursor: ${startCursor} (Previously processed: ${processedCount})`);
         }
     } else {
         processedCount = 0;
+        totalProcessedBytes = 0;
         clearResumeState(username);
         projectListEl.innerHTML = '';
         statTotal.textContent = '0';
