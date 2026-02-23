@@ -47,7 +47,7 @@ export async function getAssetMetadata(projectId, version, path) {
     }
 }
 
-export async function getAssets(projectId, version) {
+export async function getAssets(projectId, version, signal) {
     // Guard against invalid version
     if (version === undefined || version === null || Number.isNaN(Number(version))) {
         console.warn(`[WebSimAPI] getAssets: Aborted invalid version: ${version}`);
@@ -61,6 +61,7 @@ export async function getAssets(projectId, version) {
     let page = 0;
     
     while(hasNext && page < 50) { // Safety limit
+        if (signal?.aborted) throw new Error("Aborted");
         const params = new URLSearchParams();
         params.set('first', '50');
         if (nextCursor) params.set('after', nextCursor);
@@ -68,7 +69,7 @@ export async function getAssets(projectId, version) {
         console.log(`[WebSimAPI] 📂 Fetching Assets (Page ${page}) for Rev ${version} cursor=${nextCursor || 'START'}`);
 
         try {
-            const res = await makeRequest(`/projects/${projectId}/revisions/${version}/assets?${params}`);
+            const res = await makeRequest(`/projects/${projectId}/revisions/${version}/assets?${params}`, { signal });
             
             let pageData = [];
             let meta = null;
@@ -122,7 +123,7 @@ export async function getAssetContent(projectId, version, path) {
     return ab;
 }
 
-export async function processAssets(assetList, projectId, version) {
+export async function processAssets(assetList, projectId, version, signal) {
     console.log(`[WebSimAPI] processAssets: Processing ${assetList?.length || 0} items`);
     const files = {};
     const encoder = new TextEncoder();
@@ -133,6 +134,7 @@ export async function processAssets(assetList, projectId, version) {
     }
 
     const processItem = async (asset) => {
+      if (signal?.aborted) return;
       try {
         if (!asset.path) return;
         
@@ -212,6 +214,12 @@ export async function processAssets(assetList, projectId, version) {
                 
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 25000); // Increased timeout
+                
+                // Link external signal
+                if (signal) {
+                    signal.addEventListener('abort', () => controller.abort());
+                    if (signal.aborted) controller.abort();
+                }
 
                 const res = await fetch(url, { signal: controller.signal });
                 clearTimeout(timeoutId);

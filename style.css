@@ -291,6 +291,16 @@ button.danger:hover {
     color: var(--bg);
     box-shadow: 0 0 10px rgba(234, 179, 8, 0.3);
 }
+.skip-btn.danger {
+    border-color: var(--error);
+    color: var(--error);
+    background: rgba(239, 68, 68, 0.1);
+}
+.skip-btn.danger:hover {
+    background: var(--error);
+    color: white;
+    box-shadow: 0 0 10px rgba(239, 68, 68, 0.3);
+}
 .skip-btn:active {
     transform: translateY(1px);
 }

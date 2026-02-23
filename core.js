@@ -9,6 +9,12 @@ export async function makeRequest(endpoint, options = {}) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
     
+    // Support external abort signal
+    if (options.signal) {
+        options.signal.addEventListener('abort', () => controller.abort());
+        if (options.signal.aborted) controller.abort();
+    }
+    
     console.log(`[WebSimAPI] 🔵 ${method} ${url}`);
     
     try {

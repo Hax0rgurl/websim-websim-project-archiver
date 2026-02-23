@@ -536,6 +536,7 @@ const createProjectElement = (project) => {
         </div>
         <div class="project-actions">
             <button id="skip-rev-${safeId}" class="skip-btn" style="display:none;">Skip Rev</button>
+            <button id="skip-proj-${safeId}" class="skip-btn danger" style="display:none;">Skip Proj</button>
         </div>
     `;
     return el;
@@ -660,15 +661,29 @@ async function processProject(project, username, options) {
         if (includeHistory) {
             updateStatus(uiId, 'loading', 'Fetching revisions...');
             
-            // Setup Skip Button
-            const skipBtn = document.getElementById(`skip-rev-${uiId}`);
-            if (skipBtn) {
-                skipBtn.style.display = 'inline-block';
-                skipBtn.onclick = (e) => {
-                    e.stopPropagation(); // Prevent row click
-                    if (projectSignals[uiId]?.skip) {
+            // Setup Skip Buttons
+            const skipRevBtn = document.getElementById(`skip-rev-${uiId}`);
+            const skipProjBtn = document.getElementById(`skip-proj-${uiId}`);
+            
+            if (skipRevBtn) {
+                skipRevBtn.style.display = 'inline-block';
+                skipRevBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (projectSignals[uiId]?.skipRev) {
                         updateStatus(uiId, 'warning', 'Skipping Rev...');
-                        projectSignals[uiId].skip();
+                        projectSignals[uiId].skipRev();
+                    }
+                };
+            }
+            if (skipProjBtn) {
+                skipProjBtn.style.display = 'inline-block';
+                skipProjBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (confirm("Skip entire project? This will save what has been processed so far.")) {
+                         if (projectSignals[uiId]?.skipProj) {
+                             updateStatus(uiId, 'warning', 'Skipping Project...');
+                             projectSignals[uiId].skipProj();
+                         }
                     }
                 };
             }
@@ -732,11 +747,15 @@ async function processProject(project, username, options) {
                 while (!success && attempts < 3) {
                     attempts++;
                     
-                    // Create Skip Signal
-                    let skipPromiseReject;
-                    const skipPromise = new Promise((_, reject) => {
-                        projectSignals[uiId] = { skip: () => reject(new Error("USER_SKIP")) };
-                        skipPromiseReject = reject;
+                    // Abort Controller for this attempt
+                    const controller = new AbortController();
+
+                    // Create Skip Signals
+                    const skipRevPromise = new Promise((_, reject) => {
+                        projectSignals[uiId] = { 
+                            skipRev: () => reject(new Error("USER_SKIP_REV")),
+                            skipProj: () => reject(new Error("USER_SKIP_PROJ"))
+                        };
                     });
                     
                     // Create Timeout Signal
@@ -748,6 +767,7 @@ async function processProject(project, username, options) {
                         // Work Task
                         const taskPromise = (async () => {
                             const files = {};
+                            const signal = controller.signal;
 
                             // 1. Fetch Full Metadata (Prompt History)
                             if (savePrompts) {
@@ -774,10 +794,10 @@ async function processProject(project, username, options) {
                             // 2. Fetch Assets (if not skipped)
                             if (!skipAssets) {
                                 const [assetList, htmlContent] = await Promise.all([
-                                    getAssets(project.id, vNum),
-                                    getProjectHtml(project.id, vNum)
+                                    getAssets(project.id, vNum, signal),
+                                    getProjectHtml(project.id, vNum, signal)
                                 ]);
-                                const assetFiles = await processAssets(assetList, project.id, vNum);
+                                const assetFiles = await processAssets(assetList, project.id, vNum, signal);
                                 Object.assign(files, assetFiles);
                                 
                                 if (htmlContent) files['index.html'] = new TextEncoder().encode(htmlContent);
@@ -793,7 +813,7 @@ async function processProject(project, username, options) {
                         })();
 
                         // RACE: Task vs Skip vs Timeout
-                        await Promise.race([taskPromise, skipPromise, timeoutPromise]);
+                        await Promise.race([taskPromise, skipRevPromise, skipProjPromise, timeoutPromise]);
 
                         // Success Logic
                         const date = rev.created_at || new Date().toISOString();
@@ -803,10 +823,21 @@ async function processProject(project, username, options) {
                         success = true;
 
                     } catch (revError) {
-                        const isSkip = revError.message === "USER_SKIP";
+                        // IMPORTANT: Cancel any ongoing requests
+                        controller.abort();
+
+                        const isSkipRev = revError.message === "USER_SKIP_REV";
+                        const isSkipProj = revError.message === "USER_SKIP_PROJ";
                         const isTimeout = revError.message === "REV_TIMEOUT";
                         
-                        if (isSkip) {
+                        if (isSkipProj) {
+                            console.warn(`[History] Project Skipped by user.`);
+                            commitLog += `${vNum}|${new Date().toISOString()}|system|PROJECT_ABORTED_BY_USER\n`;
+                            // Break out of revisions loop entirely
+                            i = revisions.length; 
+                            success = true;
+                        }
+                        else if (isSkipRev) {
                             console.warn(`[History] Skipped Rev ${vNum} by user.`);
                             commitLog += `${vNum}|${new Date().toISOString()}|system|SKIPPED_BY_USER\n`;
                             success = true; // Treat as handled so we move to next rev
@@ -816,9 +847,11 @@ async function processProject(project, username, options) {
                             if (attempts >= 3 || isTimeout) {
                                 const reason = isTimeout ? "TIMEOUT" : "FAILED";
                                 commitLog += `${vNum}|${new Date().toISOString()}|system|${reason}\n`;
+                                // If we timed out, success = true effectively skips it after retries
+                                if(attempts >= 3) success = true; 
                             }
                             
-                            if (!success && attempts < 3 && !isSkip) {
+                            if (!success && attempts < 3 && !isSkipRev && !isSkipProj) {
                                 updateStatus(uiId, 'warning', `Retrying Rev ${vNum}...`);
                                 await new Promise(r => setTimeout(r, 2000));
                             }
@@ -829,7 +862,8 @@ async function processProject(project, username, options) {
                 }
             }
             
-            if (skipBtn) skipBtn.style.display = 'none';
+            if (skipRevBtn) skipRevBtn.style.display = 'none';
+            if (skipProjBtn) skipProjBtn.style.display = 'none';
 
             // Prepare Git Helper Files
             const readme = generateReadme(project.title || project.slug, revisions.length);
@@ -916,8 +950,10 @@ async function processProject(project, username, options) {
         await updateDbStats();
         throw e; // Propagate for concurrency pool
     } finally {
-        const skipBtn = document.getElementById(`skip-rev-${uiId}`);
-        if (skipBtn) skipBtn.style.display = 'none';
+        const skipRevBtn = document.getElementById(`skip-rev-${uiId}`);
+        if (skipRevBtn) skipRevBtn.style.display = 'none';
+        const skipProjBtn = document.getElementById(`skip-proj-${uiId}`);
+        if (skipProjBtn) skipProjBtn.style.display = 'none';
         delete projectSignals[uiId];
     }
 }

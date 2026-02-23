@@ -1,18 +1,28 @@
 import { API_BASE } from './core.js';
 
-export async function getProjectHtml(projectId, version) {
+export async function getProjectHtml(projectId, version, signal) {
     // Guard against invalid version
     if (version === undefined || version === null || Number.isNaN(Number(version))) {
         console.warn(`[API] getProjectHtml: Aborted invalid version: ${version}`);
         return null;
     }
 
+    // Combine signals helper
+    const createSignal = (timeoutMs) => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        if (signal) {
+            signal.addEventListener('abort', () => controller.abort());
+            if (signal.aborted) controller.abort();
+        }
+        return { controller, timeoutId };
+    };
+
     // 1. Priority: Fetch Revision Data (Metadata + potential content)
     // This is more reliable as the dedicated /html endpoint often returns 403
     try {
         console.log(`[API] Fetching revision metadata for HTML...`);
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 20000);
+        const { controller, timeoutId } = createSignal(20000);
         
         const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}`, {
             signal: controller.signal
@@ -47,8 +57,7 @@ export async function getProjectHtml(projectId, version) {
     try {
         console.log(`[API] Attempting fallback to direct HTML endpoint...`);
         // Remove Content-Type header to avoid 403 on some endpoints
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 20000);
+        const { controller, timeoutId } = createSignal(20000);
 
         const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`, {
             signal: controller.signal
