@@ -22,7 +22,10 @@
             <span>Backup user projects to .zip</span>
         </div>
         <div class="controls">
-            <input type="text" id="username" placeholder="Enter username (e.g. @user)" autocomplete="off">
+            <div class="input-group">
+                <input type="text" id="username" placeholder="Enter username (e.g. @user)" autocomplete="off">
+                <button id="me-btn" class="secondary" title="Use Current User">Me</button>
+            </div>
             <button id="start-btn">Start Backup</button>
             <button id="resume-btn" class="secondary" style="display:none;" title="Resume from last saved position">Resume</button>
             <button id="stop-btn" class="stop" disabled>Stop</button>

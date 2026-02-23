@@ -52,6 +52,12 @@ body {
   flex-wrap: wrap;
 }
 
+.input-group {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
+
 .settings-panel {
   background: var(--surface);
   border: 1px solid var(--border);

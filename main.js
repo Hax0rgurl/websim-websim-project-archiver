@@ -139,6 +139,7 @@ const zipQueue = {
 
 // --- DOM Elements ---
 const usernameInput = document.getElementById('username');
+const meBtn = document.getElementById('me-btn');
 const startBtn = document.getElementById('start-btn');
 const resumeBtn = document.getElementById('resume-btn');
 const stopBtn = document.getElementById('stop-btn');
@@ -275,6 +276,22 @@ const clearCache = async () => {
 };
 
 if (clearCacheBtn) clearCacheBtn.addEventListener('click', clearCache);
+
+if (meBtn) {
+    meBtn.addEventListener('click', async () => {
+        try {
+            const user = await window.websim.getCurrentUser();
+            if (user && user.username) {
+                usernameInput.value = user.username;
+                usernameInput.dispatchEvent(new Event('change'));
+            } else {
+                alert("Could not detect logged in user.");
+            }
+        } catch(e) {
+            console.warn("Me-button error:", e);
+        }
+    });
+}
 
 // --- Resume Helper ---
 const getResumeKey = (user) => `websim_archiver_resume_${user}`;
@@ -883,9 +900,17 @@ function loadSettings() {
 
 async function startBackup(isResume = false) {
     saveSettings();
-    const username = usernameInput.value.trim().replace('@', '');
+    let username = usernameInput.value.trim().replace('@', '');
     if (!username) return alert('Please enter a username');
     
+    // Handle 'me' alias dynamically
+    if (username.toLowerCase() === 'me') {
+         try {
+            const user = await window.websim.getCurrentUser();
+            if (user) username = user.username;
+        } catch(e) {}
+    }
+
     currentUsername = username;
     await initDB();
 

@@ -5,6 +5,20 @@ export async function getUserProjects(username, cursor = null) {
     params.set('first', '20'); // Fetch in batches
     if (cursor) params.set('after', cursor);
     
+    // Attempt to fetch private/unlisted projects if we are the owner
+    try {
+        // We can safely access window.websim here
+        const currentUser = await window.websim.getCurrentUser();
+        if (currentUser && currentUser.username === username) {
+            console.log(`[API-User] 🔒 Authenticated as ${username}. Requesting all visibility levels.`);
+            params.set('visibility', 'all');
+            params.set('include_private', 'true');
+            params.set('status', 'all');
+        }
+    } catch (e) {
+        // Ignore auth check errors, fall back to public only
+    }
+    
     // Note: The endpoint might return { projects: { data: [], meta: {} } } or just { data: [], meta: {} }
     // We handle this variation in the processor
     return makeRequest(`/users/${username}/projects?${params.toString()}`);
