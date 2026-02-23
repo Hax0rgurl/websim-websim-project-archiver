@@ -93,7 +93,9 @@ export async function getAllProjectRevisions(projectId) {
 
         } catch (e) {
             console.error(`[API-Project] ⚠️ Failed page ${pageCount}:`, e);
-            hasNextPage = false;
+            // Don't just stop! If one page fails, maybe retry?
+            // For now, logging is critical.
+            hasNextPage = false; 
         }
         pageCount++;
     }

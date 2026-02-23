@@ -56,6 +56,9 @@
 
     <div class="main-content">
         <div class="settings-panel">
+            <div id="backlog-msg" style="display:none; background:var(--warning); color:black; padding:0.5rem; border-radius:4px; margin-bottom:1rem; font-weight:bold; text-align:center;">
+                ⚠️ Zipping Backlog: Downloads paused while packaging catches up...
+            </div>
              <div style="margin-bottom: 1rem; padding-bottom:1rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
                 <span style="font-weight:600; color:var(--text-dim); font-size:0.9rem;">CONFIGURATION</span>
             </div>
@@ -71,8 +74,8 @@
                 <div class="setting-group">
                     <label for="download-mode">Download Mode</label>
                     <select id="download-mode">
-                        <option value="batch">One Big ZIP (Batch)</option>
-                        <option value="individual">Individual ZIPs (Stream)</option>
+                        <option value="individual" selected>Individual ZIPs (One per project)</option>
+                        <option value="batch">Batch Archive (Split 450MB)</option>
                     </select>
                 </div>
                 <div class="setting-group">

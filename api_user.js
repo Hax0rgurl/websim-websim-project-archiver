@@ -2,11 +2,10 @@ import { makeRequest } from './core.js';
 
 export async function getUserProjects(username, cursor = null) {
     const params = new URLSearchParams();
-    params.set('first', '20'); // Fetch in batches
+    params.set('first', '50'); // Increased batch size
     if (cursor) params.set('after', cursor);
     
-    // Check Authentication
-    // We do this every request to ensure we don't lose the "private" privileges if the user logs in mid-session
+    // Check Authentication - Force this check to ensure we get private/unlisted
     try {
         const currentUser = await window.websim.getCurrentUser();
         // Check strict equality but case-insensitive
@@ -15,9 +14,10 @@ export async function getUserProjects(username, cursor = null) {
             params.set('include_private', 'true');
             // 'all' status includes published, draft, etc.
             params.set('status', 'all'); 
+            console.log(`[API-User] 🔒 Authenticated request for ${username}`);
         }
     } catch (e) {
-        // console.warn("[API-User] Auth check failed, defaulting to public.", e);
+        console.warn("[API-User] Auth check failed/skipped:", e);
     }
     
     return makeRequest(`/users/${username}/projects?${params.toString()}`);
@@ -27,12 +27,12 @@ export async function* getAllUserProjectsGenerator(username, startCursor = null,
     let hasNext = true;
     let cursor = startCursor;
     let pageCount = 0;
-    const MAX_PAGES = 2000; // Increased safety cap
+    const MAX_PAGES = 5000; // significantly increased
     
     console.log(`[API-User] Generator started for ${username}. Start Cursor: ${cursor || 'INITIAL'}`);
 
     while(hasNext && pageCount < MAX_PAGES) {
-        console.log(`[API-User] Fetching page ${pageCount}, cursor: ${cursor}`);
+        console.log(`[API-User] 🔄 Fetching page ${pageCount + 1}, cursor: ${cursor || 'START'}`);
         try {
             const response = await getUserProjects(username, cursor);
             
@@ -48,16 +48,11 @@ export async function* getAllUserProjectsGenerator(username, startCursor = null,
                 meta = response.meta;
             }
 
-            console.log(`[API-User] Page ${pageCount} returned ${projects.length} projects.`);
+            console.log(`[API-User] ✅ Page ${pageCount + 1} returned ${projects.length} projects.`);
 
             if (projects.length > 0) {
-                // Debug log structure
-                console.log('[API-User] First item keys:', Object.keys(projects[0]));
-                if (projects[0].project) console.log('[API-User] First item has .project property');
-                
                 // Unwrapping logic if the API returns wrapped objects
                 if (!projects[0].id && projects[0].project) {
-                    console.log('[API-User] Unwrap: Mapping data.project to data...');
                     projects = projects.map(p => p.project);
                 }
             }
@@ -72,15 +67,15 @@ export async function* getAllUserProjectsGenerator(username, startCursor = null,
                 // Notify main app to save this cursor for resume capability
                 if (onCursorSaved) onCursorSaved(cursor);
             } else {
-                console.log(`[API-User] No more pages available (meta.has_next_page=${meta?.has_next_page}).`);
+                console.log(`[API-User] 🏁 No more pages available. (Next: ${meta?.has_next_page}, Cursor: ${meta?.end_cursor})`);
                 hasNext = false;
             }
 
         } catch (e) {
-            console.error("[API-User] Error fetching user projects page:", e);
-            // If a page fails, we try to wait and retry once before throwing?
-            // For now, we throw to let main loop handle retry or stop.
-            throw e;
+            console.error(`[API-User] ❌ Error fetching page ${pageCount + 1}:`, e);
+            // Retry logic: wait 5s and try one more time for this page?
+            // For now, allow the error to bubble up, but log it clearly.
+            throw new Error(`Failed to fetch project list page ${pageCount + 1}: ${e.message}`);
         }
         pageCount++;
     }

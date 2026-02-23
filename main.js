@@ -728,6 +728,7 @@ async function processProject(project, username, options) {
             revisions = uniqueRevisions;
 
             console.log(`[History] Found ${revisions.length} revs for ${project.slug}`);
+            logToUI(uiId, `Found ${revisions.length} revisions.`, 'info');
             
             // Save Prompt History (JSON) - Summary List & Project Meta
             if (savePrompts) {
@@ -878,7 +879,7 @@ async function processProject(project, username, options) {
                                 await new Promise(r => setTimeout(r, 2000));
                             }
                             if (attempts >= 3) {
-                                logToUI(uiId, `Failed Rev ${vNum} after 3 attempts. Skipping.`, 'error');
+                                logToUI(uiId, `❌ Failed Rev ${vNum} after 3 attempts. Skipping. Reason: ${revError.message}`, 'error');
                             }
                         }
                     } finally {
@@ -988,13 +989,14 @@ function saveSettings() {
         username: usernameInput.value,
         dateStart: dateStartInput.value,
         dateEnd: dateEndInput.value,
-        downloadMode: downloadModeInput.value,
+        downloadMode: 'individual', // Force default for safety, or user selection? User selection.
         promptMode: document.getElementById('prompt-mode').value,
         delay: delayInput.value,
         skipForks: skipForksInput.checked,
         includeHistory: includeHistoryInput.checked,
         skipArchived: skipArchivedInput.checked
     };
+    if (downloadModeInput.value) settings.downloadMode = downloadModeInput.value;
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch(e){}
 }
 
@@ -1064,11 +1066,16 @@ async function startBackup(isResume = false) {
             console.log(`[Main] Resuming from cursor: ${startCursor} (Previously processed: ${processedSessionCount})`);
         }
     } else {
+        // FULL RESET
         processedSessionCount = 0;
         totalProcessedBytes = 0;
         clearResumeState(username);
         projectListEl.innerHTML = '';
         statSize.textContent = '0 Bytes';
+        // Clear in-memory signals
+        for (const key in projectSignals) delete projectSignals[key];
+        // Ensure Batch Manager is reset
+        if (mode === 'batch') batchManager.init(username, startBtn);
     }
     
     // Initial Stat Load
@@ -1104,6 +1111,15 @@ async function startBackup(isResume = false) {
                 if (endDate && pDate > endDate) continue;
             }
 
+            // --- STRICT FILTERING ---
+            // 1. Ownership Check: Only backup projects created by this user
+            // This prevents "remixes other people made of our files" from appearing if the API returns them
+            if (project.created_by && project.created_by.username.toLowerCase() !== username.toLowerCase()) {
+                console.log(`[Main] Skipping project ${project.slug} (Owner: ${project.created_by.username})`);
+                continue;
+            }
+
+            // 2. Fork Skip (Optional)
             if (skipForks && project.parent_id) {
                 continue;
             }
@@ -1113,6 +1129,7 @@ async function startBackup(isResume = false) {
             await updateDbStats();
             
             const el = createProjectElement(project);
+            // Prepend to list so newest scanned are at top, or append? Append is standard for logs.
             projectListEl.appendChild(el);
 
             if (!project.id) {
@@ -1130,12 +1147,12 @@ async function startBackup(isResume = false) {
 
             // --- BACKPRESSURE (Zip Queue) ---
             // If zipping is lagging behind downloading, pause downloads
-            while (zipQueue.queue.length > 3) {
-                if (!document.getElementById('backlog-msg')) {
-                   console.log("[Main] Zipping backlog detected. Pausing downloads...");
-                }
+            const backlogEl = document.getElementById('backlog-msg');
+            while (zipQueue.queue.length > 2) {
+                if (backlogEl) backlogEl.style.display = 'block';
                 await new Promise(r => setTimeout(r, 1000));
             }
+            if (backlogEl) backlogEl.style.display = 'none';
 
             // --- CONCURRENCY CONTROL ---
             while (activeTasks.size >= CONCURRENCY_LIMIT) {
@@ -1219,4 +1236,5 @@ stopBtn.addEventListener('click', () => {
 
 loadSettings();
 checkResumeState();
+checkUserAuth();
 initDB();
