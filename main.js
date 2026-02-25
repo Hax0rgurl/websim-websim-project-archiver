@@ -412,28 +412,24 @@ const generateReadme = (title, count) => {
 
 ## How to restore Git History
 
-This archive contains the full revision history of your WebSim project.
-To reconstruct a git repository with all commits, follow these steps:
+This folder contains the raw data needed to reconstruct the git history of your project.
+A script \`restore_git.sh\` is included in this directory.
 
-### Prerequisites
-- **Git** installed.
-- **Bash** shell (Git Bash on Windows, Terminal on macOS/Linux).
-
-### Instructions
-1. Unzip this folder into a clean directory.
-2. Open your terminal in this directory.
-3. Run the restore script:
+### Quick Start (Mac/Linux/Git Bash)
+1. Open a terminal in this folder.
+2. Run:
    \`\`\`bash
    ./restore_git.sh
    \`\`\`
    *(If you get a permission error, run \`chmod +x restore_git.sh\` first)*
+3. A \`.git\` directory will be created with your full commit history.
 
-4. Once complete, you will have a \`.git\` folder with all your history.
-5. You can now push to GitHub:
-   \`\`\`bash
-   git remote add origin <your-repo-url>
-   git push -u origin main
-   \`\`\`
+### Next Steps
+Once restored, you can push to GitHub:
+\`\`\`bash
+git remote add origin <your-repo-url>
+git push -u origin main
+\`\`\`
 
 ### Notes
 - The \`revisions/\` folder contains the raw snapshots used to build the history.
@@ -649,9 +645,12 @@ async function processProject(project, username, options) {
                 statSize.textContent = formatBytes(totalProcessedBytes);
             },
             // Removed intermediate flushing to ensure single file
-            finalize: async (commitLogData, restoreScript) => {
-                if (commitLogData) localZip.file("commit_log.txt", commitLogData);
-                if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
+            finalize: async (projectPath, commitLogData, restoreScript) => {
+                // Ensure git scripts are placed INSIDE the project folder
+                const target = projectPath ? localZip.folder(projectPath) : localZip;
+                
+                if (commitLogData) target.file("commit_log.txt", commitLogData);
+                if (restoreScript) target.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
                 
                 // Final save
                 zipQueue.add(async () => {
@@ -939,7 +938,7 @@ async function processProject(project, username, options) {
                 // Finalize
             if (mode === 'individual') {
                 logToUI(uiId, `✅ All revisions processed. Packaging ZIP...`, 'success');
-                await writer.finalize(commitLog, generateGitRestoreScript());
+                await writer.finalize(projectFolderName, commitLog, generateGitRestoreScript());
             } else {
                  // For Batch, we just dump the scripts as "files"
                  const metaFiles = {};
