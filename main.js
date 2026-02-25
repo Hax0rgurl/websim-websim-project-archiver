@@ -41,32 +41,51 @@ const batchManager = {
         this.btnRef = btnElement;
     },
 
-    async addFiles(pathPrefix, files) {
+    // Adds a fully prepared project zip to the batch
+    async addProject(folderName, projectZip, projectSize) {
         // Simple Mutex to prevent race conditions during size checks/splitting
         while(this.locked) await new Promise(r => setTimeout(r, 100));
         this.locked = true;
 
         try {
-            let addedSize = 0;
-            for(const c of Object.values(files)) addedSize += c.byteLength;
-
-            // Check Split
-            if (this.currentSize + addedSize > BATCH_SIZE_LIMIT) {
-                await this.flush();
+            // Check if adding this project would exceed the limit
+            // If we have data in the current zip (>0) and adding this project exceeds limit,
+            // we flush the current zip first.
+            if (this.currentSize > 0 && this.currentSize + projectSize > BATCH_SIZE_LIMIT) {
+                await this.flushInternal();
             }
 
-            // Write
-            const folder = this.zip.folder(pathPrefix);
-            for(const [path, content] of Object.entries(files)) {
-                folder.file(path, content);
+            // Merge projectZip into main zip under folderName
+            const targetFolder = this.zip.folder(folderName);
+            
+            // Iterate over files in the project zip and add them to the batch zip
+            // Since projectZip is in memory, we can access file contents efficiently
+            const promises = [];
+            projectZip.forEach((relativePath, file) => {
+                promises.push(
+                    file.async('uint8array').then(content => {
+                        targetFolder.file(relativePath, content);
+                    })
+                );
+            });
+            
+            await Promise.all(promises);
+            this.currentSize += projectSize;
+
+            // If the single project was huge and pushed us over the limit, flush now to free memory
+            if (this.currentSize >= BATCH_SIZE_LIMIT) {
+                await this.flushInternal();
             }
-            this.currentSize += addedSize;
+
+        } catch(e) {
+            console.error(`[Batch] Failed to add project ${folderName}:`, e);
+            throw e;
         } finally {
             this.locked = false;
         }
     },
 
-    async flush() {
+    async flushInternal() {
         console.log(`[Batch] 📦 Splitting Batch Part ${this.part}...`);
         if (this.btnRef) this.btnRef.textContent = `Saving Part ${this.part}...`;
         
@@ -74,7 +93,7 @@ const batchManager = {
             const content = await this.zip.generateAsync({ type: "blob" });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(content);
-            a.download = `${this.username}_part${this.part}.zip`;
+            a.download = `${this.username}_archive_part${this.part}.zip`;
             a.click();
             URL.revokeObjectURL(a.href);
         } catch(e) {
@@ -101,7 +120,7 @@ const batchManager = {
             });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(content);
-            a.download = `${this.username}_final_part${this.part}.zip`;
+            a.download = `${this.username}_archive_part${this.part}.zip`;
             a.click();
             URL.revokeObjectURL(a.href);
         } finally {
@@ -615,45 +634,30 @@ async function processProject(project, username, options) {
     const skipAssets = (promptMode === 'only');
     const savePrompts = (promptMode !== 'none');
 
-    // Define a Writer Interface
-    // Abstracts away whether we are writing to a local zip (Individual) or shared batch (Batch)
-    let writer;
+    // Standardized Writer: Always build a local zip first to ensure integrity
+    // This allows us to either download it individually OR add it as a whole to a batch
+    let localZip = new JSZip();
+    let localSize = 0;
 
-    if (mode === 'batch') {
-        writer = {
-            add: async (pathPrefix, files) => {
-                // Update stats
-                let added = 0;
-                for(const f of Object.values(files)) added += f.byteLength;
-                totalProcessedBytes += added;
-                statSize.textContent = formatBytes(totalProcessedBytes);
+    const writer = {
+        add: async (pathPrefix, files) => {
+            const folder = localZip.folder(pathPrefix);
+            let addedSize = 0;
+            for (const [p, c] of Object.entries(files)) {
+                folder.file(p, c);
+                addedSize += c.byteLength;
+            }
+            // Update local tracking and global stats
+            localSize += addedSize;
+            totalProcessedBytes += addedSize;
+            statSize.textContent = formatBytes(totalProcessedBytes);
+        },
+        finalize: async (commitLogData, restoreScript) => {
+            if (commitLogData) localZip.file("commit_log.txt", commitLogData);
+            if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
 
-                await batchManager.addFiles(`${username}/${pathPrefix}`, files);
-            },
-            savePart: async (data, suffix) => { /* Managed by batchManager internally */ }
-        };
-    } else {
-        // Individual Mode Writer
-        let localZip = new JSZip();
-        
-        writer = {
-            add: async (pathPrefix, files) => {
-                const folder = localZip.folder(pathPrefix);
-                let addedSize = 0;
-                for (const [p, c] of Object.entries(files)) {
-                    folder.file(p, c);
-                    addedSize += c.byteLength;
-                }
-                // Update stats
-                totalProcessedBytes += addedSize;
-                statSize.textContent = formatBytes(totalProcessedBytes);
-            },
-            // Removed intermediate flushing to ensure single file
-            finalize: async (commitLogData, restoreScript) => {
-                if (commitLogData) localZip.file("commit_log.txt", commitLogData);
-                if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
-                
-                // Final save
+            if (mode === 'individual') {
+                // Individual: Download immediately via Queue
                 zipQueue.add(async () => {
                     logToUI(uiId, "Generating Final ZIP...", "success");
                     const blob = await localZip.generateAsync({ type: "blob" });
@@ -665,9 +669,39 @@ async function processProject(project, username, options) {
                     a.click();
                     URL.revokeObjectURL(a.href);
                 }, uiId);
+            } else {
+                // Batch: Add to manager
+                logToUI(uiId, `Adding to Batch (${formatBytes(localSize)})...`, "info");
+                const projectFolder = project.slug || project.id || `project_${project.id}`;
+                // Pass the whole zip to the manager
+                // Note: The structure inside localZip is already e.g. "my-project/revisions/..."
+                // But localZip root is the project root.
+                // We want batch zip to look like:
+                // batch.zip/
+                //   project-slug/
+                //     revisions/
+                //     ...
+                
+                // However, our writer.add currently prepends `projectFolderName` (e.g. project-slug).
+                // So localZip structure is:
+                //   project-slug/
+                //     file.txt
+                
+                // So we can just merge localZip directly into the batch root.
+                // Wait, batchManager.addProject takes a folderName. 
+                // If we pass an empty folder name, it merges at root?
+                // Let's rely on batchManager to create the project folder if we hadn't already.
+                // But in `writer.add`, we ALREADY do `localZip.folder(pathPrefix)`.
+                // pathPrefix IS `projectFolderName`.
+                // So localZip ALREADY contains the folder `project-slug`.
+                // So we should merge localZip to the ROOT of batch zip.
+                
+                // Let's adjust batchManager usage slightly or just pass empty folder name.
+                await batchManager.addProject("", localZip, localSize);
+                updateStatus(uiId, 'done', 'Buffered in Batch');
             }
-        };
-    }
+        }
+    };
 
     console.log(`[Main] Processing project: ${project.id} (slug: ${project.slug})`);
     
