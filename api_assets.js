@@ -61,7 +61,7 @@ export async function getAssets(projectId, version, signal) {
     let page = 0;
     
     while(hasNext && page < 50) { // Safety limit
-        if (signal?.aborted) throw new Error("Aborted");
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const params = new URLSearchParams();
         params.set('first', '50');
         if (nextCursor) params.set('after', nextCursor);

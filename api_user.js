@@ -6,20 +6,21 @@ export async function getUserProjects(username, cursor = null) {
     if (cursor) params.set('after', cursor);
     
     // Check Authentication
-    // We do this every request to ensure we don't lose the "private" privileges if the user logs in mid-session
     try {
         const currentUser = await window.websim.getCurrentUser();
         // Check strict equality but case-insensitive
         if (currentUser && username && currentUser.username.toLowerCase() === username.toLowerCase()) {
             params.set('visibility', 'all');
             params.set('include_private', 'true');
-            // 'all' status includes published, draft, etc.
             params.set('status', 'all'); 
+            // Add extra flag for internal drafts if applicable
+            params.set('include_drafts', 'true'); 
         }
     } catch (e) {
         // console.warn("[API-User] Auth check failed, defaulting to public.", e);
     }
     
+    console.log(`[API-User] Fetching projects for ${username} with params: ${params.toString()}`);
     return makeRequest(`/users/${username}/projects?${params.toString()}`);
 }
 

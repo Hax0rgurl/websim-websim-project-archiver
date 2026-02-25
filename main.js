@@ -790,70 +790,85 @@ async function processProject(project, username, options) {
                     );
 
                     try {
-                        // Work Task
+                        // Work Task (Safe Wrapper)
+                        // returns { ok: true } or { ok: false, error: ... }
+                        // This prevents unhandled rejections if the race is lost.
                         const taskPromise = (async () => {
-                            const files = {};
-                            const signal = controller.signal;
-                            
-                            // Check signal before starting
-                            if (signal.aborted) throw new Error("Aborted before start");
+                            try {
+                                const files = {};
+                                const signal = controller.signal;
+                                
+                                if (signal.aborted) throw new Error("Aborted before start");
 
-                            // 1. Fetch Full Metadata (Prompt History)
-                            if (savePrompts) {
-                                try {
-                                    // We fetch detailed revision data because the summary list often lacks the full prompt/system prompt
-                                    const revDetails = await getRevisionDetails(project.id, vNum);
-                                    const revData = revDetails.revision || revDetails; // Unwrap if needed
-                                    
-                                    files['revision_meta.json'] = new TextEncoder().encode(JSON.stringify(revData, null, 2));
-                                    
-                                    // Extract prompt text for convenience
-                                    // Check common locations: .prompt, .ui_prompt, .system_prompt, etc.
-                                    const pText = revData.prompt || revData.ui_prompt;
-                                    if (typeof pText === 'string') {
-                                        files['prompt.txt'] = new TextEncoder().encode(pText);
+                                // 1. Fetch Full Metadata
+                                if (savePrompts) {
+                                    try {
+                                        const revDetails = await getRevisionDetails(project.id, vNum);
+                                        const revData = revDetails.revision || revDetails;
+                                        files['revision_meta.json'] = new TextEncoder().encode(JSON.stringify(revData, null, 2));
+                                        
+                                        const pText = revData.prompt || revData.ui_prompt;
+                                        if (typeof pText === 'string') {
+                                            files['prompt.txt'] = new TextEncoder().encode(pText);
+                                        }
+                                    } catch(e) {
+                                        console.warn(`[Main] Failed to fetch details for Rev ${vNum}`, e);
+                                        files['revision_meta_error.txt'] = new TextEncoder().encode(`Failed to fetch metadata: ${e.message}`);
                                     }
-                                } catch(e) {
-                                    console.warn(`[Main] Failed to fetch details for Rev ${vNum}`, e);
-                                    // If strict prompt mode, maybe we should fail? But best effort is usually preferred.
-                                    files['revision_meta_error.txt'] = new TextEncoder().encode(`Failed to fetch metadata: ${e.message}`);
                                 }
-                            }
 
-                            // 2. Fetch Assets (if not skipped)
-                            if (!skipAssets) {
-                                logToUI(uiId, `Rev ${vNum}: Fetching asset list & HTML...`);
-                                const [assetList, htmlContent] = await Promise.all([
-                                    getAssets(project.id, vNum, signal),
-                                    getProjectHtml(project.id, vNum, signal)
-                                ]);
-                                
-                                if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
-                                const assetFiles = await processAssets(assetList, project.id, vNum, signal);
-                                Object.assign(files, assetFiles);
-                                
-                                if (htmlContent) files['index.html'] = new TextEncoder().encode(htmlContent);
-                                else if (!files['index.html']) files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: Missing -->`);
-                            } else {
-                                // If skipping assets, ensure we at least have the metadata
-                                if (Object.keys(files).length === 0) {
-                                    files['README.txt'] = new TextEncoder().encode(`Assets skipped for version ${vNum}. Only metadata requested.`);
+                                // 2. Fetch Assets
+                                if (!skipAssets) {
+                                    logToUI(uiId, `Rev ${vNum}: Fetching asset list & HTML...`);
+                                    
+                                    // Use individual try/catch for critical fetches to normalize errors
+                                    let assetList = [];
+                                    try {
+                                        assetList = await getAssets(project.id, vNum, signal);
+                                    } catch(err) {
+                                        if (signal.aborted) throw err; 
+                                        console.warn(`[Main] Asset fetch warning:`, err);
+                                        // Continue even if asset list fetch partially fails? 
+                                        // Better to fail the revision if we can't get assets?
+                                        // User wants "robust". Let's fail if we can't get asset list.
+                                        throw err;
+                                    }
+
+                                    const htmlContent = await getProjectHtml(project.id, vNum, signal);
+                                    
+                                    if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
+                                    
+                                    const assetFiles = await processAssets(assetList, project.id, vNum, signal);
+                                    Object.assign(files, assetFiles);
+                                    
+                                    if (htmlContent) files['index.html'] = new TextEncoder().encode(htmlContent);
+                                    else if (!files['index.html']) files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: Missing -->`);
+                                } else {
+                                    if (Object.keys(files).length === 0) {
+                                        files['README.txt'] = new TextEncoder().encode(`Assets skipped for version ${vNum}. Only metadata requested.`);
+                                    }
                                 }
+                                
+                                await writer.add(`${projectFolderName}/revisions/${vNum}`, files);
+                                return { ok: true };
+
+                            } catch (e) {
+                                // Return the error as a value so we can handle it in the main flow
+                                // checking against signal to see if it was an expected abort
+                                if (signal.aborted || e.message === 'Aborted' || e.name === 'AbortError') {
+                                    return { ok: false, error: new Error('Aborted') };
+                                }
+                                return { ok: false, error: e };
                             }
-                            
-                            await writer.add(`${projectFolderName}/revisions/${vNum}`, files);
                         })();
 
-                        // Prevent unhandled rejections from the task if it loses the race (e.g. AbortError)
-                        taskPromise.catch(e => {
-                            // Ignore abort errors as they are expected when race is lost
-                            if (e.message !== 'Aborted' && e.name !== 'AbortError' && e.message !== 'Aborted before start') {
-                                console.warn(`[Rev ${vNum}] Background task error after race:`, e);
-                            }
-                        });
-
-                        // RACE: Task vs Skip vs Timeout
-                        await Promise.race([taskPromise, skipRevPromise, timeoutPromise]);
+                        // RACE: Task (Safe) vs Skip vs Timeout
+                        const raceResult = await Promise.race([taskPromise, skipRevPromise, timeoutPromise]);
+                        
+                        // Check result of taskPromise
+                        if (raceResult && !raceResult.ok) {
+                            throw raceResult.error;
+                        }
 
                         // Success Logic
                         const date = rev.created_at || new Date().toISOString();
