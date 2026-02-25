@@ -291,7 +291,14 @@ export async function processAssets(assetList, projectId, version, signal) {
       }
     };
 
-    // Limit concurrency - Reduced to 3 to prevent "hanging" due to connection limits/stalls
-    await mapLimit(assetList, 3, processItem);
+    // Limit concurrency - Safe limit 5, but we ensure errors are caught inside mapLimit's usage in processAssets
+    try {
+        await mapLimit(assetList, 5, processItem);
+    } catch (e) {
+        // This catch is for the mapLimit itself (e.g. if the chunk timer fails)
+        console.error(`[WebSimAPI] Asset processing batch error:`, e);
+        // We do NOT rethrow here, so partial results in 'files' are preserved
+        // But we log it so the user knows assets might be missing
+    }
     return files;
 }

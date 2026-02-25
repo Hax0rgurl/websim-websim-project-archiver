@@ -9,8 +9,10 @@ export function getProjectBySlug(username, slug) {
 }
 
 export function getProjectRevisions(projectId, params = {}) {
-    const query = new URLSearchParams(params).toString();
-    return makeRequest(`/projects/${projectId}/revisions?${query}`);
+    // Ensure standard pagination params are respected
+    const p = new URLSearchParams(params);
+    if (!p.has('first')) p.set('first', '50');
+    return makeRequest(`/projects/${projectId}/revisions?${p.toString()}`);
 }
 
 export function getRevisionDetails(projectId, version) {
@@ -85,17 +87,15 @@ export async function getAllProjectRevisions(projectId) {
             if (meta?.has_next_page && meta?.end_cursor) {
                 afterCursor = meta.end_cursor;
             } else {
-                // Check if we just ran out of array data without meta
-                if (!meta) console.log(`[API-Project] No pagination metadata found. Assuming end.`);
-                else console.log(`[API-Project] End of list reached (has_next=${meta.has_next_page}).`);
+                // Fallback: If we got a full page (50 items), there might be more but meta is missing?
+                // Usually not, but let's trust meta.
                 hasNextPage = false;
+                console.log(`[API-Project] History pagination ended. Total pages: ${pageCount + 1}`);
             }
 
         } catch (e) {
             console.error(`[API-Project] ⚠️ Failed page ${pageCount}:`, e);
-            // Don't just stop! If one page fails, maybe retry?
-            // For now, logging is critical.
-            hasNextPage = false; 
+            hasNextPage = false;
         }
         pageCount++;
     }

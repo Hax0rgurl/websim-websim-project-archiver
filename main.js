@@ -15,10 +15,10 @@ let totalProcessedBytes = 0;
 const projectSignals = {}; // Map<projectId, { skip: Function }>
 
 // Limits
-const CONCURRENCY_LIMIT = 3; // Number of simultaneous project fetches
-const PROJECT_TIMEOUT_MS = 1000 * 60 * 10; // 10 Minutes max per project (Increased)
-const REVISION_TIMEOUT_MS = 1000 * 45; // 45 Seconds max per revision attempt
-const BATCH_SIZE_LIMIT = 450 * 1024 * 1024; // 450MB
+const CONCURRENCY_LIMIT = 1; // Process one project at a time to ensure stability and completeness
+const PROJECT_TIMEOUT_MS = 1000 * 60 * 30; // 30 Minutes max per project (Significantly Increased)
+const REVISION_TIMEOUT_MS = 1000 * 120; // 2 Minutes max per revision attempt
+const BATCH_SIZE_LIMIT = 900 * 1024 * 1024; // 900MB
 // Removed split limit for Individual mode as requested ("ONE folder")
 // const PROJECT_SPLIT_LIMIT = 300 * 1024 * 1024; 
 
@@ -41,51 +41,32 @@ const batchManager = {
         this.btnRef = btnElement;
     },
 
-    // Adds a fully prepared project zip to the batch
-    async addProject(folderName, projectZip, projectSize) {
+    async addFiles(pathPrefix, files) {
         // Simple Mutex to prevent race conditions during size checks/splitting
         while(this.locked) await new Promise(r => setTimeout(r, 100));
         this.locked = true;
 
         try {
-            // Check if adding this project would exceed the limit
-            // If we have data in the current zip (>0) and adding this project exceeds limit,
-            // we flush the current zip first.
-            if (this.currentSize > 0 && this.currentSize + projectSize > BATCH_SIZE_LIMIT) {
-                await this.flushInternal();
+            let addedSize = 0;
+            for(const c of Object.values(files)) addedSize += c.byteLength;
+
+            // Check Split
+            if (this.currentSize + addedSize > BATCH_SIZE_LIMIT) {
+                await this.flush();
             }
 
-            // Merge projectZip into main zip under folderName
-            const targetFolder = this.zip.folder(folderName);
-            
-            // Iterate over files in the project zip and add them to the batch zip
-            // Since projectZip is in memory, we can access file contents efficiently
-            const promises = [];
-            projectZip.forEach((relativePath, file) => {
-                promises.push(
-                    file.async('uint8array').then(content => {
-                        targetFolder.file(relativePath, content);
-                    })
-                );
-            });
-            
-            await Promise.all(promises);
-            this.currentSize += projectSize;
-
-            // If the single project was huge and pushed us over the limit, flush now to free memory
-            if (this.currentSize >= BATCH_SIZE_LIMIT) {
-                await this.flushInternal();
+            // Write
+            const folder = this.zip.folder(pathPrefix);
+            for(const [path, content] of Object.entries(files)) {
+                folder.file(path, content);
             }
-
-        } catch(e) {
-            console.error(`[Batch] Failed to add project ${folderName}:`, e);
-            throw e;
+            this.currentSize += addedSize;
         } finally {
             this.locked = false;
         }
     },
 
-    async flushInternal() {
+    async flush() {
         console.log(`[Batch] 📦 Splitting Batch Part ${this.part}...`);
         if (this.btnRef) this.btnRef.textContent = `Saving Part ${this.part}...`;
         
@@ -93,7 +74,7 @@ const batchManager = {
             const content = await this.zip.generateAsync({ type: "blob" });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(content);
-            a.download = `${this.username}_archive_part${this.part}.zip`;
+            a.download = `${this.username}_part${this.part}.zip`;
             a.click();
             URL.revokeObjectURL(a.href);
         } catch(e) {
@@ -120,7 +101,7 @@ const batchManager = {
             });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(content);
-            a.download = `${this.username}_archive_part${this.part}.zip`;
+            a.download = `${this.username}_final_part${this.part}.zip`;
             a.click();
             URL.revokeObjectURL(a.href);
         } finally {
@@ -634,30 +615,45 @@ async function processProject(project, username, options) {
     const skipAssets = (promptMode === 'only');
     const savePrompts = (promptMode !== 'none');
 
-    // Standardized Writer: Always build a local zip first to ensure integrity
-    // This allows us to either download it individually OR add it as a whole to a batch
-    let localZip = new JSZip();
-    let localSize = 0;
+    // Define a Writer Interface
+    // Abstracts away whether we are writing to a local zip (Individual) or shared batch (Batch)
+    let writer;
 
-    const writer = {
-        add: async (pathPrefix, files) => {
-            const folder = localZip.folder(pathPrefix);
-            let addedSize = 0;
-            for (const [p, c] of Object.entries(files)) {
-                folder.file(p, c);
-                addedSize += c.byteLength;
-            }
-            // Update local tracking and global stats
-            localSize += addedSize;
-            totalProcessedBytes += addedSize;
-            statSize.textContent = formatBytes(totalProcessedBytes);
-        },
-        finalize: async (commitLogData, restoreScript) => {
-            if (commitLogData) localZip.file("commit_log.txt", commitLogData);
-            if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
+    if (mode === 'batch') {
+        writer = {
+            add: async (pathPrefix, files) => {
+                // Update stats
+                let added = 0;
+                for(const f of Object.values(files)) added += f.byteLength;
+                totalProcessedBytes += added;
+                statSize.textContent = formatBytes(totalProcessedBytes);
 
-            if (mode === 'individual') {
-                // Individual: Download immediately via Queue
+                await batchManager.addFiles(`${username}/${pathPrefix}`, files);
+            },
+            savePart: async (data, suffix) => { /* Managed by batchManager internally */ }
+        };
+    } else {
+        // Individual Mode Writer
+        let localZip = new JSZip();
+        
+        writer = {
+            add: async (pathPrefix, files) => {
+                const folder = localZip.folder(pathPrefix);
+                let addedSize = 0;
+                for (const [p, c] of Object.entries(files)) {
+                    folder.file(p, c);
+                    addedSize += c.byteLength;
+                }
+                // Update stats
+                totalProcessedBytes += addedSize;
+                statSize.textContent = formatBytes(totalProcessedBytes);
+            },
+            // Removed intermediate flushing to ensure single file
+            finalize: async (commitLogData, restoreScript) => {
+                if (commitLogData) localZip.file("commit_log.txt", commitLogData);
+                if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
+                
+                // Final save
                 zipQueue.add(async () => {
                     logToUI(uiId, "Generating Final ZIP...", "success");
                     const blob = await localZip.generateAsync({ type: "blob" });
@@ -669,48 +665,21 @@ async function processProject(project, username, options) {
                     a.click();
                     URL.revokeObjectURL(a.href);
                 }, uiId);
-            } else {
-                // Batch: Add to manager
-                logToUI(uiId, `Adding to Batch (${formatBytes(localSize)})...`, "info");
-                const projectFolder = project.slug || project.id || `project_${project.id}`;
-                // Pass the whole zip to the manager
-                // Note: The structure inside localZip is already e.g. "my-project/revisions/..."
-                // But localZip root is the project root.
-                // We want batch zip to look like:
-                // batch.zip/
-                //   project-slug/
-                //     revisions/
-                //     ...
-                
-                // However, our writer.add currently prepends `projectFolderName` (e.g. project-slug).
-                // So localZip structure is:
-                //   project-slug/
-                //     file.txt
-                
-                // So we can just merge localZip directly into the batch root.
-                // Wait, batchManager.addProject takes a folderName. 
-                // If we pass an empty folder name, it merges at root?
-                // Let's rely on batchManager to create the project folder if we hadn't already.
-                // But in `writer.add`, we ALREADY do `localZip.folder(pathPrefix)`.
-                // pathPrefix IS `projectFolderName`.
-                // So localZip ALREADY contains the folder `project-slug`.
-                // So we should merge localZip to the ROOT of batch zip.
-                
-                // Let's adjust batchManager usage slightly or just pass empty folder name.
-                await batchManager.addProject("", localZip, localSize);
-                updateStatus(uiId, 'done', 'Buffered in Batch');
             }
-        }
-    };
+        };
+    }
 
     console.log(`[Main] Processing project: ${project.id} (slug: ${project.slug})`);
     
     try {
         const projectFolderName = project.slug || project.id || `project_${project.id}`;
         
+        // Force includeHistory if not explicitly disabled, because user emphasized "ALL revisions"
+        // But we respect the passed option.
+        
         // --- PATH 1: Full History ---
         if (includeHistory) {
-            updateStatus(uiId, 'loading', 'Fetching revisions...');
+            updateStatus(uiId, 'loading', 'Fetching revision list...');
             
             // Setup Skip Buttons
             const skipRevBtn = document.getElementById(`skip-rev-${uiId}`);
@@ -762,7 +731,6 @@ async function processProject(project, username, options) {
             revisions = uniqueRevisions;
 
             console.log(`[History] Found ${revisions.length} revs for ${project.slug}`);
-            logToUI(uiId, `Found ${revisions.length} revisions.`, 'info');
             
             // Save Prompt History (JSON) - Summary List & Project Meta
             if (savePrompts) {
@@ -785,18 +753,24 @@ async function processProject(project, username, options) {
             let commitLog = "";
             
             // 3. Loop Revisions
+            logToUI(uiId, `Starting download of ${revisions.length} revisions...`, 'info');
+            
             for (let i = 0; i < revisions.length; i++) {
                 if (stopRequested) throw new Error("Stopped by user");
                 
                 const rev = revisions[i];
                 let vNum = rev.version ?? rev.revision_number ?? (i + 1);
                 
-                updateStatus(uiId, 'loading', `Rev ${vNum} (${i+1}/${revisions.length})`);
+                // Detailed progress update
+                const progressMsg = `Rev ${vNum} (${i+1}/${revisions.length})`;
+                updateStatus(uiId, 'loading', progressMsg);
+                logToUI(uiId, `Processing ${progressMsg}...`);
                 
                 let success = false;
                 let attempts = 0;
+                const MAX_ATTEMPTS = 5; // Increased attempts
                 
-                while (!success && attempts < 3) {
+                while (!success && attempts < MAX_ATTEMPTS) {
                     attempts++;
                     
                     // Abort Controller for this attempt
@@ -820,6 +794,9 @@ async function processProject(project, username, options) {
                         const taskPromise = (async () => {
                             const files = {};
                             const signal = controller.signal;
+                            
+                            // Check signal before starting
+                            if (signal.aborted) throw new Error("Aborted before start");
 
                             // 1. Fetch Full Metadata (Prompt History)
                             if (savePrompts) {
@@ -899,21 +876,22 @@ async function processProject(project, username, options) {
                         } else {
                             console.error(`[History] ⚠️ Rev ${vNum} attempt ${attempts} failed:`, revError);
                             
-                            if (attempts >= 3 || isTimeout) {
+                            if (attempts >= MAX_ATTEMPTS || isTimeout) {
                                 const reason = isTimeout ? "TIMEOUT" : "FAILED";
                                 commitLog += `${vNum}|${new Date().toISOString()}|system|${reason}\n`;
-                                // If we timed out, success = true effectively skips it after retries
-                                if(attempts >= 3) success = true; 
+                                // If we timed out or failed max times, mark as success to continue to next revision (don't crash project)
+                                if(attempts >= MAX_ATTEMPTS) {
+                                    logToUI(uiId, `❌ Giving up on Rev ${vNum} after ${MAX_ATTEMPTS} attempts. Skipping to next.`, 'error');
+                                    success = true; 
+                                }
                             }
                             
-                            if (!success && attempts < 3 && !isSkipRev && !isSkipProj) {
-                                const msg = `Retrying Rev ${vNum} (Attempt ${attempts + 1}). Reason: ${revError.message}`;
+                            if (!success && attempts < MAX_ATTEMPTS && !isSkipRev && !isSkipProj) {
+                                const msg = `⚠️ Retrying Rev ${vNum} (Attempt ${attempts + 1}/${MAX_ATTEMPTS}). Reason: ${revError.message}`;
                                 updateStatus(uiId, 'warning', `Retry ${vNum}...`);
                                 logToUI(uiId, msg, 'warn');
-                                await new Promise(r => setTimeout(r, 2000));
-                            }
-                            if (attempts >= 3) {
-                                logToUI(uiId, `❌ Failed Rev ${vNum} after 3 attempts. Skipping. Reason: ${revError.message}`, 'error');
+                                // Exponential backoff
+                                await new Promise(r => setTimeout(r, 2000 * attempts));
                             }
                         }
                     } finally {
@@ -935,8 +913,9 @@ async function processProject(project, username, options) {
                 '.gitignore': new TextEncoder().encode(gitignore)
             });
 
-            // Finalize
+                // Finalize
             if (mode === 'individual') {
+                logToUI(uiId, `✅ All revisions processed. Packaging ZIP...`, 'success');
                 await writer.finalize(commitLog, generateGitRestoreScript());
             } else {
                  // For Batch, we just dump the scripts as "files"
@@ -1023,14 +1002,13 @@ function saveSettings() {
         username: usernameInput.value,
         dateStart: dateStartInput.value,
         dateEnd: dateEndInput.value,
-        downloadMode: 'individual', // Force default for safety, or user selection? User selection.
+        downloadMode: downloadModeInput.value,
         promptMode: document.getElementById('prompt-mode').value,
         delay: delayInput.value,
         skipForks: skipForksInput.checked,
         includeHistory: includeHistoryInput.checked,
         skipArchived: skipArchivedInput.checked
     };
-    if (downloadModeInput.value) settings.downloadMode = downloadModeInput.value;
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch(e){}
 }
 
@@ -1100,16 +1078,16 @@ async function startBackup(isResume = false) {
             console.log(`[Main] Resuming from cursor: ${startCursor} (Previously processed: ${processedSessionCount})`);
         }
     } else {
-        // FULL RESET
+        // FULL RESET for non-resume start
         processedSessionCount = 0;
         totalProcessedBytes = 0;
         clearResumeState(username);
         projectListEl.innerHTML = '';
         statSize.textContent = '0 Bytes';
-        // Clear in-memory signals
-        for (const key in projectSignals) delete projectSignals[key];
-        // Ensure Batch Manager is reset
-        if (mode === 'batch') batchManager.init(username, startBtn);
+        
+        // Also clear 'processed' status in memory if any
+        // If user unchecked 'Skip Archived', we need to make sure we don't skip in DB check
+        console.log("[Main] Starting FRESH backup.");
     }
     
     // Initial Stat Load
@@ -1145,15 +1123,6 @@ async function startBackup(isResume = false) {
                 if (endDate && pDate > endDate) continue;
             }
 
-            // --- STRICT FILTERING ---
-            // 1. Ownership Check: Only backup projects created by this user
-            // This prevents "remixes other people made of our files" from appearing if the API returns them
-            if (project.created_by && project.created_by.username.toLowerCase() !== username.toLowerCase()) {
-                console.log(`[Main] Skipping project ${project.slug} (Owner: ${project.created_by.username})`);
-                continue;
-            }
-
-            // 2. Fork Skip (Optional)
             if (skipForks && project.parent_id) {
                 continue;
             }
@@ -1163,7 +1132,6 @@ async function startBackup(isResume = false) {
             await updateDbStats();
             
             const el = createProjectElement(project);
-            // Prepend to list so newest scanned are at top, or append? Append is standard for logs.
             projectListEl.appendChild(el);
 
             if (!project.id) {
@@ -1181,12 +1149,12 @@ async function startBackup(isResume = false) {
 
             // --- BACKPRESSURE (Zip Queue) ---
             // If zipping is lagging behind downloading, pause downloads
-            const backlogEl = document.getElementById('backlog-msg');
-            while (zipQueue.queue.length > 2) {
-                if (backlogEl) backlogEl.style.display = 'block';
+            while (zipQueue.queue.length > 3) {
+                if (!document.getElementById('backlog-msg')) {
+                   console.log("[Main] Zipping backlog detected. Pausing downloads...");
+                }
                 await new Promise(r => setTimeout(r, 1000));
             }
-            if (backlogEl) backlogEl.style.display = 'none';
 
             // --- CONCURRENCY CONTROL ---
             while (activeTasks.size >= CONCURRENCY_LIMIT) {
@@ -1270,5 +1238,4 @@ stopBtn.addEventListener('click', () => {
 
 loadSettings();
 checkResumeState();
-checkUserAuth();
 initDB();

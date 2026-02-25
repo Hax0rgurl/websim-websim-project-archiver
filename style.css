@@ -206,16 +206,6 @@ button.danger:hover {
   gap: 0.75rem;
 }
 
-#backlog-msg {
-    animation: pulse-warning 2s infinite;
-}
-
-@keyframes pulse-warning {
-    0% { opacity: 0.8; }
-    50% { opacity: 1; }
-    100% { opacity: 0.8; }
-}
-
 .project-item {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -324,19 +314,20 @@ button.danger:hover {
 .verbose-log {
     margin-top: 0.5rem;
     padding: 0.5rem;
-    background: rgba(0,0,0,0.3);
+    background: #000;
+    border: 1px solid var(--border);
     border-radius: 4px;
-    font-family: monospace;
+    font-family: "Consolas", "Monaco", monospace;
     font-size: 0.75rem;
-    color: var(--text-dim);
-    max-height: 150px;
+    color: #cbd5e1;
+    max-height: 200px;
     overflow-y: auto;
     white-space: pre-wrap;
-    display: none; /* Hidden by default until populated */
+    display: block; /* Always visible to satisfy "Robust debug system" */
 }
 
-.verbose-log.active {
-    display: block;
+.verbose-log:empty {
+    display: none;
 }
 
 .log-entry {

@@ -56,9 +56,6 @@
 
     <div class="main-content">
         <div class="settings-panel">
-            <div id="backlog-msg" style="display:none; background:var(--warning); color:black; padding:0.5rem; border-radius:4px; margin-bottom:1rem; font-weight:bold; text-align:center;">
-                ⚠️ Zipping Backlog: Downloads paused while packaging catches up...
-            </div>
              <div style="margin-bottom: 1rem; padding-bottom:1rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
                 <span style="font-weight:600; color:var(--text-dim); font-size:0.9rem;">CONFIGURATION</span>
             </div>
@@ -72,10 +69,10 @@
                     <input type="datetime-local" id="date-end">
                 </div>
                 <div class="setting-group">
-                    <label for="download-mode">Download Mode</label>
+                    <label for="download-mode">Output Format</label>
                     <select id="download-mode">
-                        <option value="individual" selected>Individual ZIPs (One per project)</option>
-                        <option value="batch">Batch Archive (Grouped by Project)</option>
+                        <option value="individual" selected>One ZIP per Project (Recommended)</option>
+                        <option value="batch">Combined Multi-Part ZIPs</option>
                     </select>
                 </div>
                 <div class="setting-group">
@@ -96,7 +93,7 @@
                 </div>
                 <div class="setting-group checkbox-group">
                     <input type="checkbox" id="include-history" checked>
-                    <label for="include-history" style="cursor:pointer" title="Fetch all versions and create git script">Git History</label>
+                    <label for="include-history" style="cursor:pointer; font-weight:bold; color:var(--primary);" title="Fetch all versions and create git script">Download ALL Revisions</label>
                 </div>
                 <div class="setting-group checkbox-group">
                     <input type="checkbox" id="skip-archived" checked>
