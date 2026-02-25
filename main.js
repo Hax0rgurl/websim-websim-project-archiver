@@ -844,8 +844,16 @@ async function processProject(project, username, options) {
                             await writer.add(`${projectFolderName}/revisions/${vNum}`, files);
                         })();
 
+                        // Prevent unhandled rejections from the task if it loses the race (e.g. AbortError)
+                        taskPromise.catch(e => {
+                            // Ignore abort errors as they are expected when race is lost
+                            if (e.message !== 'Aborted' && e.name !== 'AbortError' && e.message !== 'Aborted before start') {
+                                console.warn(`[Rev ${vNum}] Background task error after race:`, e);
+                            }
+                        });
+
                         // RACE: Task vs Skip vs Timeout
-                        await Promise.race([taskPromise, skipRevPromise, skipProjPromise, timeoutPromise]);
+                        await Promise.race([taskPromise, skipRevPromise, timeoutPromise]);
 
                         // Success Logic
                         const date = rev.created_at || new Date().toISOString();
