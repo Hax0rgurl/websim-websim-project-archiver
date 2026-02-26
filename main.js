@@ -543,22 +543,33 @@ const createProjectElement = (project) => {
                     <span>/${safeSlug}</span>
                     <span id="log-${safeId}" class="log-msg">Waiting...</span>
                 </div>
+                <progress id="progress-${safeId}" value="0" max="100" style="display:none; width:100%;"></progress>
             </div>
             <div class="project-actions">
+                <button id="debug-toggle-${safeId}" class="secondary" style="font-size:0.7rem; padding:0.25rem 0.5rem;">Debug</button>
                 <button id="skip-rev-${safeId}" class="skip-btn" style="display:none;">Skip Rev</button>
                 <button id="skip-proj-${safeId}" class="skip-btn danger" style="display:none;">Skip Proj</button>
             </div>
         </div>
-        <div id="verbose-${safeId}" class="verbose-log"></div>
+        <div id="debug-panel-${safeId}" class="debug-panel">
+            <div id="verbose-${safeId}" class="verbose-log"></div>
+        </div>
     `;
+
+    // Bind Toggle
+    const toggle = el.querySelector(`#debug-toggle-${safeId}`);
+    const panel = el.querySelector(`#debug-panel-${safeId}`);
+    toggle.onclick = () => {
+        panel.classList.toggle('active');
+        toggle.style.background = panel.classList.contains('active') ? 'var(--surface)' : 'transparent';
+    };
+
     return el;
 };
 
 const logToUI = (projectId, message, type = 'info') => {
     const container = document.getElementById(`verbose-${projectId}`);
     if (!container) return;
-    
-    container.classList.add('active');
     
     const entry = document.createElement('div');
     entry.className = `log-entry ${type}`;
@@ -567,6 +578,16 @@ const logToUI = (projectId, message, type = 'info') => {
     
     container.appendChild(entry);
     container.scrollTop = container.scrollHeight;
+
+    // Auto-open on error
+    if (type === 'error') {
+        const panel = document.getElementById(`debug-panel-${projectId}`);
+        const toggle = document.getElementById(`debug-toggle-${projectId}`);
+        if (panel && toggle && !panel.classList.contains('active')) {
+            panel.classList.add('active');
+            toggle.style.background = 'var(--surface)';
+        }
+    }
 };
 
 const updateStatus = (projectId, status, msg) => {
@@ -611,27 +632,22 @@ async function processProject(project, username, options) {
     const skipAssets = (promptMode === 'only');
     const savePrompts = (promptMode !== 'none');
 
-    // Define a Writer Interface
-    // Abstracts away whether we are writing to a local zip (Individual) or shared batch (Batch)
+    // Writer setup
     let writer;
+    let localZip = new JSZip();
 
     if (mode === 'batch') {
         writer = {
             add: async (pathPrefix, files) => {
-                // Update stats
                 let added = 0;
                 for(const f of Object.values(files)) added += f.byteLength;
                 totalProcessedBytes += added;
                 statSize.textContent = formatBytes(totalProcessedBytes);
-
                 await batchManager.addFiles(`${username}/${pathPrefix}`, files);
             },
-            savePart: async (data, suffix) => { /* Managed by batchManager internally */ }
+            finalize: async () => {} 
         };
     } else {
-        // Individual Mode Writer
-        let localZip = new JSZip();
-        
         writer = {
             add: async (pathPrefix, files) => {
                 const folder = localZip.folder(pathPrefix);
@@ -640,23 +656,18 @@ async function processProject(project, username, options) {
                     folder.file(p, c);
                     addedSize += c.byteLength;
                 }
-                // Update stats
                 totalProcessedBytes += addedSize;
                 statSize.textContent = formatBytes(totalProcessedBytes);
             },
-            // Removed intermediate flushing to ensure single file
             finalize: async (projectPath, commitLogData, restoreScript) => {
-                // Ensure git scripts are placed INSIDE the project folder
                 const target = projectPath ? localZip.folder(projectPath) : localZip;
-                
                 if (commitLogData) target.file("commit_log.txt", commitLogData);
                 if (restoreScript) target.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
                 
-                // Final save
                 zipQueue.add(async () => {
-                    logToUI(uiId, "Generating Final ZIP...", "success");
+                    logToUI(uiId, "Generating ZIP...", "success");
                     const blob = await localZip.generateAsync({ type: "blob" });
-                    logToUI(uiId, `ZIP Created (${formatBytes(blob.size)}). Saving...`, "success");
+                    logToUI(uiId, `Saving ZIP (${formatBytes(blob.size)})...`, "success");
                     
                     const a = document.createElement('a');
                     a.href = URL.createObjectURL(blob);
@@ -672,332 +683,296 @@ async function processProject(project, username, options) {
     
     try {
         const projectFolderName = project.slug || project.id || `project_${project.id}`;
-        
-        // Force includeHistory if not explicitly disabled, because user emphasized "ALL revisions"
-        // But we respect the passed option.
-        
-        // --- PATH 1: Full History ---
-        if (includeHistory) {
-            updateStatus(uiId, 'loading', 'Fetching revision list...');
-            
-            // Setup Skip Buttons
-            const skipRevBtn = document.getElementById(`skip-rev-${uiId}`);
-            const skipProjBtn = document.getElementById(`skip-proj-${uiId}`);
-            
-            if (skipRevBtn) {
-                skipRevBtn.style.display = 'inline-block';
-                skipRevBtn.onclick = (e) => {
-                    e.stopPropagation();
-                    if (projectSignals[uiId]?.skipRev) {
-                        updateStatus(uiId, 'warning', 'Skipping Rev...');
-                        projectSignals[uiId].skipRev();
-                    }
-                };
-            }
-            if (skipProjBtn) {
-                skipProjBtn.style.display = 'inline-block';
-                skipProjBtn.onclick = (e) => {
-                    e.stopPropagation();
-                    if (confirm("Skip entire project? This will save what has been processed so far.")) {
-                         if (projectSignals[uiId]?.skipProj) {
-                             updateStatus(uiId, 'warning', 'Skipping Project...');
-                             projectSignals[uiId].skipProj();
-                         }
-                    }
-                };
-            }
 
-            // 1. Get All Revisions
-            let revisions = await getAllProjectRevisions(project.id);
-            if (!revisions || revisions.length === 0) {
-                const fallbackVer = project.current_version || project.latest_version?.version || 1;
-                revisions = [{
-                    id: project.current_revision?.id, version: fallbackVer,
-                    created_at: project.created_at, created_by: project.created_by
-                }];
-            }
-            revisions.sort((a, b) => (a.version || 0) - (b.version || 0));
+        // 1. DETERMINE REVISIONS
+        let revisions = [];
+        let isLatestOnly = false;
+
+        if (includeHistory) {
+             updateStatus(uiId, 'loading', 'Fetching history...');
+             try {
+                revisions = await getAllProjectRevisions(project.id);
+             } catch(e) {
+                logToUI(uiId, "Failed to fetch history list. Falling back to latest.", "warn");
+             }
+        }
+
+        // If no revisions found or not including history, construct 'Latest' entry
+        if (revisions.length === 0) {
+            isLatestOnly = true;
+            let v = project.current_version ?? project.latest_version?.version;
+            if (v === undefined) v = project.revision_number;
             
-            // Dedupe
-            const uniqueRevisions = [];
-            const seenVersions = new Set();
-            for (const r of revisions) {
+            if (v === undefined) {
+                 try {
+                     // Try getting full meta if version missing
+                     const meta = await getProjectById(project.id);
+                     v = meta.current_version;
+                 } catch(e) {}
+            }
+            if (v === undefined) v = 1;
+
+            revisions = [{
+                version: v,
+                created_at: project.created_at || new Date().toISOString(),
+                created_by: project.created_by,
+                _isLatest: true
+            }];
+        } else {
+             // Dedupe and Sort
+             const uniqueRevisions = [];
+             const seenVersions = new Set();
+             for (const r of revisions) {
                 if (!seenVersions.has(r.version)) {
                     seenVersions.add(r.version);
                     uniqueRevisions.push(r);
                 }
-            }
-            revisions = uniqueRevisions;
+             }
+             revisions = uniqueRevisions.sort((a, b) => (a.version || 0) - (b.version || 0));
+        }
 
-            console.log(`[History] Found ${revisions.length} revs for ${project.slug}`);
-            
-            // Save Prompt History (JSON) - Summary List & Project Meta
-            if (savePrompts) {
-                const historyJson = JSON.stringify(revisions, null, 2);
-                const metaFiles = {
-                    'project_history.json': new TextEncoder().encode(historyJson)
-                };
-                
-                // Always try to get full project meta
-                try {
-                    const fullMeta = await getProjectById(project.id);
-                    metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
-                } catch(e) { 
-                    console.warn("Failed to fetch full meta", e);
-                    metaFiles['project_meta_basic.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
+        console.log(`[Main] Targeted revisions for ${project.slug}: ${revisions.length} (History Mode: ${includeHistory})`);
+
+        // 2. UI SETUP
+        const skipRevBtn = document.getElementById(`skip-rev-${uiId}`);
+        const skipProjBtn = document.getElementById(`skip-proj-${uiId}`);
+        const progBar = document.getElementById(`progress-${uiId}`);
+        
+        if (skipRevBtn) {
+            skipRevBtn.style.display = 'inline-block';
+            skipRevBtn.onclick = (e) => {
+                e.stopPropagation();
+                if (projectSignals[uiId]?.skipRev) {
+                    updateStatus(uiId, 'warning', 'Skipping...');
+                    projectSignals[uiId].skipRev();
                 }
-                await writer.add(`${projectFolderName}`, metaFiles);
-            }
+            };
+        }
+        if (skipProjBtn) {
+            skipProjBtn.style.display = 'inline-block';
+            skipProjBtn.onclick = (e) => {
+                e.stopPropagation();
+                if (confirm("Skip project?")) {
+                     if (projectSignals[uiId]?.skipProj) {
+                         updateStatus(uiId, 'warning', 'Skipping Proj...');
+                         projectSignals[uiId].skipProj();
+                     }
+                }
+            };
+        }
+        if (progBar) {
+            progBar.style.display = 'block';
+            progBar.max = revisions.length;
+            progBar.value = 0;
+        }
 
-            let commitLog = "";
+        // Save Project Meta
+        if (savePrompts) {
+             const metaFiles = {};
+             // Only save full history list if we actually have history
+             if (!isLatestOnly) {
+                metaFiles['project_history.json'] = new TextEncoder().encode(JSON.stringify(revisions, null, 2));
+             }
+             try {
+                const fullMeta = await getProjectById(project.id);
+                metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
+             } catch(e) { 
+                metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
+             }
+             await writer.add(`${projectFolderName}`, metaFiles);
+        }
+
+        let commitLog = "";
+        let successCount = 0;
+
+        // 3. UNIFIED PROCESSING LOOP
+        for (let i = 0; i < revisions.length; i++) {
+            if (stopRequested) throw new Error("Stopped by user");
             
-            // 3. Loop Revisions
-            logToUI(uiId, `Starting download of ${revisions.length} revisions...`, 'info');
+            const rev = revisions[i];
+            const vNum = rev.version;
             
-            for (let i = 0; i < revisions.length; i++) {
-                if (stopRequested) throw new Error("Stopped by user");
-                
-                const rev = revisions[i];
-                let vNum = rev.version ?? rev.revision_number ?? (i + 1);
-                
-                // Detailed progress update
-                const progressMsg = `Rev ${vNum} (${i+1}/${revisions.length})`;
-                updateStatus(uiId, 'loading', progressMsg);
-                logToUI(uiId, `Processing ${progressMsg}...`);
-                
-                let success = false;
-                let attempts = 0;
-                const MAX_ATTEMPTS = 5; // Increased attempts
-                
-                while (!success && attempts < MAX_ATTEMPTS) {
-                    attempts++;
-                    
-                    // Abort Controller for this attempt
-                    const controller = new AbortController();
+            // If Latest Only mode, put files in root. If History mode, put in revisions/vNum
+            const targetPath = (isLatestOnly) 
+                ? `${projectFolderName}` 
+                : `${projectFolderName}/revisions/${vNum}`;
 
-                    // Create Skip Signals
-                    const skipRevPromise = new Promise((_, reject) => {
-                        projectSignals[uiId] = { 
-                            skipRev: () => reject(new Error("USER_SKIP_REV")),
-                            skipProj: () => reject(new Error("USER_SKIP_PROJ"))
-                        };
-                    });
-                    
-                    // Create Timeout Signal
-                    const timeoutPromise = new Promise((_, reject) => 
-                        setTimeout(() => reject(new Error("REV_TIMEOUT")), REVISION_TIMEOUT_MS)
-                    );
+            const progressMsg = `Rev ${vNum} (${i+1}/${revisions.length})`;
+            updateStatus(uiId, 'loading', progressMsg);
+            logToUI(uiId, `Processing ${progressMsg}...`);
+            if (progBar) progBar.value = i;
 
-                    try {
-                        // Work Task (Safe Wrapper)
-                        // returns { ok: true } or { ok: false, error: ... }
-                        // This prevents unhandled rejections if the race is lost.
-                        const taskPromise = (async () => {
-                            try {
-                                const files = {};
-                                const signal = controller.signal;
-                                
-                                if (signal.aborted) throw new Error("Aborted before start");
+            let success = false;
+            let attempts = 0;
+            const MAX_ATTEMPTS = 5;
 
-                                // 1. Fetch Full Metadata
-                                if (savePrompts) {
-                                    try {
-                                        const revDetails = await getRevisionDetails(project.id, vNum);
-                                        const revData = revDetails.revision || revDetails;
-                                        files['revision_meta.json'] = new TextEncoder().encode(JSON.stringify(revData, null, 2));
-                                        
-                                        const pText = revData.prompt || revData.ui_prompt;
-                                        if (typeof pText === 'string') {
-                                            files['prompt.txt'] = new TextEncoder().encode(pText);
-                                        }
-                                    } catch(e) {
-                                        console.warn(`[Main] Failed to fetch details for Rev ${vNum}`, e);
-                                        files['revision_meta_error.txt'] = new TextEncoder().encode(`Failed to fetch metadata: ${e.message}`);
+            while (!success && attempts < MAX_ATTEMPTS) {
+                attempts++;
+                const controller = new AbortController();
+
+                // Signal Setup
+                const skipRevPromise = new Promise((_, reject) => {
+                    projectSignals[uiId] = { 
+                        skipRev: () => reject(new Error("USER_SKIP_REV")),
+                        skipProj: () => reject(new Error("USER_SKIP_PROJ"))
+                    };
+                });
+                const timeoutPromise = new Promise((_, reject) => 
+                    setTimeout(() => reject(new Error("REV_TIMEOUT")), REVISION_TIMEOUT_MS)
+                );
+
+                try {
+                    // Wrapped Task
+                    const taskPromise = (async () => {
+                        try {
+                            const files = {};
+                            const signal = controller.signal;
+                            if (signal.aborted) throw new Error("Aborted before start");
+
+                            // 1. Fetch Revision Metadata
+                            if (savePrompts) {
+                                try {
+                                    const revDetails = await getRevisionDetails(project.id, vNum);
+                                    const revData = revDetails.revision || revDetails;
+                                    files['revision_meta.json'] = new TextEncoder().encode(JSON.stringify(revData, null, 2));
+                                    const pText = revData.prompt || revData.ui_prompt;
+                                    if (typeof pText === 'string') {
+                                        files['prompt.txt'] = new TextEncoder().encode(pText);
                                     }
+                                } catch(e) {
+                                    if (!isLatestOnly) files['meta_error.txt'] = new TextEncoder().encode(e.message);
+                                }
+                            }
+
+                            // 2. Fetch Assets
+                            if (!skipAssets) {
+                                logToUI(uiId, `Rev ${vNum}: Fetching asset list...`);
+                                
+                                // Fetch List
+                                let assetList = [];
+                                try {
+                                    assetList = await getAssets(project.id, vNum, signal);
+                                } catch(err) {
+                                    if (signal.aborted) throw err;
+                                    console.warn(`[Main] Asset fetch error rev ${vNum}:`, err);
+                                    // If asset list fetch fails, we should probably fail the rev unless 404
+                                    throw err; 
                                 }
 
-                                // 2. Fetch Assets
-                                if (!skipAssets) {
-                                    logToUI(uiId, `Rev ${vNum}: Fetching asset list & HTML...`);
-                                    
-                                    // Use individual try/catch for critical fetches to normalize errors
-                                    let assetList = [];
-                                    try {
-                                        assetList = await getAssets(project.id, vNum, signal);
-                                    } catch(err) {
-                                        if (signal.aborted) throw err; 
-                                        console.warn(`[Main] Asset fetch warning:`, err);
-                                        // Continue even if asset list fetch partially fails? 
-                                        // Better to fail the revision if we can't get assets?
-                                        // User wants "robust". Let's fail if we can't get asset list.
-                                        throw err;
-                                    }
-
-                                    const htmlContent = await getProjectHtml(project.id, vNum, signal);
-                                    
-                                    if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
-                                    
-                                    const assetFiles = await processAssets(assetList, project.id, vNum, signal);
-                                    Object.assign(files, assetFiles);
-                                    
-                                    if (htmlContent) files['index.html'] = new TextEncoder().encode(htmlContent);
-                                    else if (!files['index.html']) files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: Missing -->`);
+                                const htmlContent = await getProjectHtml(project.id, vNum, signal);
+                                
+                                if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
+                                
+                                // Process Assets
+                                const assetFiles = await processAssets(assetList, project.id, vNum, signal);
+                                Object.assign(files, assetFiles);
+                                
+                                if (htmlContent) {
+                                    files['index.html'] = new TextEncoder().encode(htmlContent);
                                 } else {
-                                    if (Object.keys(files).length === 0) {
-                                        files['README.txt'] = new TextEncoder().encode(`Assets skipped for version ${vNum}. Only metadata requested.`);
+                                    // Create placeholder if missing, but only if we expected it
+                                    if (!files['index.html']) {
+                                        files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: HTML Source Missing -->`);
                                     }
                                 }
-                                
-                                await writer.add(`${projectFolderName}/revisions/${vNum}`, files);
-                                return { ok: true };
-
-                            } catch (e) {
-                                // Return the error as a value so we can handle it in the main flow
-                                // checking against signal to see if it was an expected abort
-                                if (signal.aborted || e.message === 'Aborted' || e.name === 'AbortError') {
-                                    return { ok: false, error: new Error('Aborted') };
+                            } else {
+                                if (Object.keys(files).length === 0) {
+                                    files['README.txt'] = new TextEncoder().encode(`Assets skipped.`);
                                 }
-                                return { ok: false, error: e };
                             }
-                        })();
 
-                        // RACE: Task (Safe) vs Skip vs Timeout
-                        const raceResult = await Promise.race([taskPromise, skipRevPromise, timeoutPromise]);
-                        
-                        // Check result of taskPromise
-                        if (raceResult && !raceResult.ok) {
-                            throw raceResult.error;
+                            // Verify we got something
+                            if (Object.keys(files).length === 0) {
+                                throw new Error("No files recovered for this revision.");
+                            }
+
+                            await writer.add(targetPath, files);
+                            return { ok: true };
+
+                        } catch (e) {
+                            // Check for abort
+                            if (signal.aborted || e.name === 'AbortError') {
+                                return { ok: false, error: new Error('Aborted') };
+                            }
+                            return { ok: false, error: e };
                         }
+                    })();
 
-                        // Success Logic
-                        const date = rev.created_at || new Date().toISOString();
-                        const author = rev.created_by?.username || username || 'unknown';
-                        const msg = (rev.title || rev.note || rev.description || `Version ${vNum}`).replace(/[\r\n|]+/g, ' ');
-                        commitLog += `${vNum}|${date}|${author}|${msg}\n`;
+                    // Race
+                    const raceResult = await Promise.race([taskPromise, skipRevPromise, timeoutPromise]);
+                    if (raceResult && !raceResult.ok) throw raceResult.error;
+
+                    // Success
+                    const date = rev.created_at || new Date().toISOString();
+                    const author = rev.created_by?.username || username || 'unknown';
+                    const msg = (rev.title || rev.note || rev.description || `Version ${vNum}`).replace(/[\r\n|]+/g, ' ');
+                    commitLog += `${vNum}|${date}|${author}|${msg}\n`;
+                    success = true;
+                    successCount++;
+
+                } catch (revError) {
+                    controller.abort();
+                    
+                    const isSkipRev = revError.message === "USER_SKIP_REV";
+                    const isSkipProj = revError.message === "USER_SKIP_PROJ";
+                    
+                    if (isSkipProj) {
+                        logToUI(uiId, "Project skipped by user.", "warn");
+                        commitLog += `${vNum}|${new Date().toISOString()}|system|PROJECT_ABORTED\n`;
+                        i = revisions.length; // Break loop
                         success = true;
-
-                    } catch (revError) {
-                        // IMPORTANT: Cancel any ongoing requests
-                        controller.abort();
-
-                        const isSkipRev = revError.message === "USER_SKIP_REV";
-                        const isSkipProj = revError.message === "USER_SKIP_PROJ";
-                        const isTimeout = revError.message === "REV_TIMEOUT";
-                        
-                        if (isSkipProj) {
-                            console.warn(`[History] Project Skipped by user.`);
-                            commitLog += `${vNum}|${new Date().toISOString()}|system|PROJECT_ABORTED_BY_USER\n`;
-                            // Break out of revisions loop entirely
-                            i = revisions.length; 
-                            success = true;
-                        }
-                        else if (isSkipRev) {
-                            console.warn(`[History] Skipped Rev ${vNum} by user.`);
-                            commitLog += `${vNum}|${new Date().toISOString()}|system|SKIPPED_BY_USER\n`;
-                            success = true; // Treat as handled so we move to next rev
-                        } else {
-                            console.error(`[History] ⚠️ Rev ${vNum} attempt ${attempts} failed:`, revError);
-                            
-                            if (attempts >= MAX_ATTEMPTS || isTimeout) {
-                                const reason = isTimeout ? "TIMEOUT" : "FAILED";
-                                commitLog += `${vNum}|${new Date().toISOString()}|system|${reason}\n`;
-                                // If we timed out or failed max times, mark as success to continue to next revision (don't crash project)
-                                if(attempts >= MAX_ATTEMPTS) {
-                                    logToUI(uiId, `❌ Giving up on Rev ${vNum} after ${MAX_ATTEMPTS} attempts. Skipping to next.`, 'error');
-                                    success = true; 
-                                }
-                            }
-                            
-                            if (!success && attempts < MAX_ATTEMPTS && !isSkipRev && !isSkipProj) {
-                                const msg = `⚠️ Retrying Rev ${vNum} (Attempt ${attempts + 1}/${MAX_ATTEMPTS}). Reason: ${revError.message}`;
-                                updateStatus(uiId, 'warning', `Retry ${vNum}...`);
-                                logToUI(uiId, msg, 'warn');
-                                // Exponential backoff
-                                await new Promise(r => setTimeout(r, 2000 * attempts));
-                            }
-                        }
-                    } finally {
-                        delete projectSignals[uiId];
+                    } else if (isSkipRev) {
+                        logToUI(uiId, `Rev ${vNum} skipped by user.`, "warn");
+                        commitLog += `${vNum}|${new Date().toISOString()}|system|SKIPPED\n`;
+                        success = true;
+                    } else {
+                         console.error(`[Main] Rev ${vNum} fail attempt ${attempts}:`, revError);
+                         
+                         if (attempts >= MAX_ATTEMPTS || revError.message === 'REV_TIMEOUT') {
+                             logToUI(uiId, `❌ Failed Rev ${vNum}: ${revError.message}`, "error");
+                             commitLog += `${vNum}|${new Date().toISOString()}|system|FAILED: ${revError.message}\n`;
+                             // If this is Latest Only mode and we failed, we should probably fail the project
+                             if (isLatestOnly) throw revError;
+                             
+                             // In history mode, we skip to next revision
+                             success = true; 
+                         } else {
+                             logToUI(uiId, `⚠️ Retry ${vNum} (${attempts}/${MAX_ATTEMPTS}): ${revError.message}`, "warn");
+                             await new Promise(r => setTimeout(r, 2000 * attempts));
+                         }
                     }
+                } finally {
+                    delete projectSignals[uiId];
                 }
             }
-            
-            if (skipRevBtn) skipRevBtn.style.display = 'none';
-            if (skipProjBtn) skipProjBtn.style.display = 'none';
+        }
 
-            // Prepare Git Helper Files
-            const readme = generateReadme(project.title || project.slug, revisions.length);
-            const gitignore = `revisions/\nrestore_git.sh\ncommit_log.txt\n.DS_Store\n`;
-            
-            // Add helpers to zip
-            await writer.add(`${projectFolderName}`, {
-                'README.md': new TextEncoder().encode(readme),
-                '.gitignore': new TextEncoder().encode(gitignore)
-            });
+        // 4. FINALIZE
+        if (skipRevBtn) skipRevBtn.style.display = 'none';
+        if (skipProjBtn) skipProjBtn.style.display = 'none';
+        if (progBar) progBar.value = revisions.length;
 
-                // Finalize
-            if (mode === 'individual') {
-                logToUI(uiId, `✅ All revisions processed. Packaging ZIP...`, 'success');
-                await writer.finalize(projectFolderName, commitLog, generateGitRestoreScript());
-            } else {
-                 // For Batch, we just dump the scripts as "files"
-                 const metaFiles = {};
-                 metaFiles['commit_log.txt'] = new TextEncoder().encode(commitLog);
-                 metaFiles['restore_git.sh'] = new TextEncoder().encode(generateGitRestoreScript());
-                 await writer.add(projectFolderName, metaFiles);
-                 updateStatus(uiId, 'done', 'Packaged');
-            }
+        // Generate Git Helper Files (Always, for consistency)
+        if (!isLatestOnly) {
+             const readme = generateReadme(project.title || project.slug, revisions.length);
+             const gitignore = `revisions/\nrestore_git.sh\ncommit_log.txt\n.DS_Store\n`;
+             await writer.add(`${projectFolderName}`, {
+                 'README.md': new TextEncoder().encode(readme),
+                 '.gitignore': new TextEncoder().encode(gitignore)
+             });
+        }
 
+        if (mode === 'individual') {
+            // Only create restore script if we have history
+            const script = (!isLatestOnly) ? generateGitRestoreScript() : null;
+            await writer.finalize(projectFolderName, commitLog, script);
         } else {
-            // --- PATH 2: Latest Only ---
-            updateStatus(uiId, 'loading', 'Fetching latest...');
-
-            // Save Metadata (JSON) for Single Version
-            if (savePrompts) {
-                try {
-                    const fullMeta = await getProjectById(project.id);
-                    await writer.add(`${projectFolderName}`, { 
-                        'project_meta.json': new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2)) 
-                    });
-                } catch(e) { console.warn("Failed to fetch full meta for prompt history", e); }
-            }
-            
-            if (skipAssets) {
-                updateStatus(uiId, 'done', 'Meta Saved (JSON)');
-                if (mode === 'individual') await writer.finalize();
-                processedSessionCount++;
-                await updateProjectStatus(project.id, 'done');
-                await updateDbStats();
-                return;
-            }
-            
-            let versionId = project.current_version ?? project.latest_revision?.version ?? project.revision?.version;
-            if (versionId == null) {
-                 try {
-                     const full = await getProjectById(project.id);
-                     versionId = full?.current_version;
-                     if (versionId == null) versionId = (await getAllProjectRevisions(project.id))?.[0]?.version;
-                 } catch(e){}
-            }
-            if (versionId == null) throw new Error('No numeric version found');
-
-            const [assetList, htmlContent] = await Promise.all([
-                getAssets(project.id, versionId),
-                getProjectHtml(project.id, versionId)
-            ]);
-
-            const files = await processAssets(assetList, project.id, versionId);
-            const htmlBuffer = htmlContent ? new TextEncoder().encode(htmlContent) : new TextEncoder().encode(`<!-- Source missing -->`);
-            files['index.html'] = htmlBuffer;
-
-            // Write
-            await writer.add(projectFolderName, files);
-
-            if (mode === 'individual') {
-                await writer.finalize();
-            } else {
-                updateStatus(uiId, 'done', 'Packaged');
-            }
+            // Batch mode: add logs
+            const metaFiles = {};
+            if (commitLog) metaFiles['commit_log.txt'] = new TextEncoder().encode(commitLog);
+            if (!isLatestOnly) metaFiles['restore_git.sh'] = new TextEncoder().encode(generateGitRestoreScript());
+            await writer.add(projectFolderName, metaFiles);
+            updateStatus(uiId, 'done', 'Packaged');
         }
 
         processedSessionCount++;
@@ -1005,16 +980,13 @@ async function processProject(project, username, options) {
         await updateDbStats();
 
     } catch (e) {
-        console.error(`[Main] Error processing ${project.slug}:`, e);
-        updateStatus(uiId, 'error', e.message.includes("Timeout") ? "Timed Out" : "Failed");
+        console.error(`[Main] Project Failed ${project.slug}:`, e);
+        updateStatus(uiId, 'error', 'Failed');
+        logToUI(uiId, `CRITICAL: ${e.message}`, 'error');
         await updateProjectStatus(project.id, 'error', e.message);
         await updateDbStats();
-        throw e; // Propagate for concurrency pool
+        // Don't rethrow if we want to continue other projects in the pool
     } finally {
-        const skipRevBtn = document.getElementById(`skip-rev-${uiId}`);
-        if (skipRevBtn) skipRevBtn.style.display = 'none';
-        const skipProjBtn = document.getElementById(`skip-proj-${uiId}`);
-        if (skipProjBtn) skipProjBtn.style.display = 'none';
         delete projectSignals[uiId];
     }
 }
