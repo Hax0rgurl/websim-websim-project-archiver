@@ -15,9 +15,12 @@ export async function getUserProjects(username, cursor = null) {
             params.set('status', 'all'); 
             // Add extra flag for internal drafts if applicable
             params.set('include_drafts', 'true'); 
+            console.log(`[API-User] 🔓 Authenticated as ${currentUser.username}. Including Private & Unlisted projects.`);
+        } else {
+             console.log(`[API-User] 🔒 Public access only. (Logged in: ${currentUser?.username || 'No'}, Target: ${username})`);
         }
     } catch (e) {
-        // console.warn("[API-User] Auth check failed, defaulting to public.", e);
+        console.warn("[API-User] Auth check failed, defaulting to public.", e);
     }
     
     console.log(`[API-User] Fetching projects for ${username} with params: ${params.toString()}`);

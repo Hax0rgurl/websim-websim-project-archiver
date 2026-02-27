@@ -1,0 +1,315 @@
+import JSZip from 'jszip';
+import { getProjectHtml } from './api_html.js';
+import { getAssets, processAssets } from './api_assets.js';
+import { getAllProjectRevisions, getProjectById, getRevisionDetails } from './api_project.js';
+import { updateProjectStatus } from './db.js';
+import { appState } from './state.js';
+import { updateStatus, logToUI, ELEMENTS } from './ui.js';
+import { batchManager, zipQueue, generateReadme, generateGitRestoreScript } from './zip_manager.js';
+import { formatBytes } from './utils.js';
+
+const REVISION_TIMEOUT_MS = 1000 * 120; // 2 Min
+
+export async function processProject(project, username, options) {
+    if (appState.stopRequested) return;
+    
+    const { mode, includeHistory, promptMode } = options;
+    const uiId = project.id; 
+
+    // Update DB status
+    await updateProjectStatus(project.id, 'processing');
+    updateStatus(uiId, 'loading', 'Starting...');
+
+    const skipAssets = (promptMode === 'only');
+    const savePrompts = (promptMode !== 'none');
+
+    // Writer setup
+    let writer;
+    let localZip = new JSZip();
+
+    if (mode === 'batch') {
+        writer = {
+            add: async (pathPrefix, files) => {
+                let added = 0;
+                for(const f of Object.values(files)) added += f.byteLength;
+                appState.totalProcessedBytes += added;
+                ELEMENTS.statSize.textContent = formatBytes(appState.totalProcessedBytes);
+                await batchManager.addFiles(`${username}/${pathPrefix}`, files);
+            },
+            finalize: async () => {} 
+        };
+    } else {
+        writer = {
+            add: async (pathPrefix, files) => {
+                const folder = localZip.folder(pathPrefix);
+                let addedSize = 0;
+                for (const [p, c] of Object.entries(files)) {
+                    folder.file(p, c);
+                    addedSize += c.byteLength;
+                }
+                appState.totalProcessedBytes += addedSize;
+                ELEMENTS.statSize.textContent = formatBytes(appState.totalProcessedBytes);
+            },
+            finalize: async (projectPath, commitLogData, restoreScript) => {
+                const target = projectPath ? localZip.folder(projectPath) : localZip;
+                if (commitLogData) target.file("commit_log.txt", commitLogData);
+                if (restoreScript) target.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
+                
+                zipQueue.add(async () => {
+                    logToUI(uiId, "Generating ZIP...", "success");
+                    const blob = await localZip.generateAsync({ type: "blob" });
+                    logToUI(uiId, `Saving ZIP (${formatBytes(blob.size)})...`, "success");
+                    
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `${username}_${project.slug || project.id}.zip`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                }, uiId);
+            }
+        };
+    }
+
+    console.log(`[Processor] Processing project: ${project.id} (slug: ${project.slug})`);
+    
+    try {
+        const projectFolderName = project.slug || project.id || `project_${project.id}`;
+
+        // 1. DETERMINE REVISIONS
+        let revisions = [];
+        let isLatestOnly = false;
+
+        if (includeHistory) {
+             updateStatus(uiId, 'loading', 'Fetching history...');
+             try {
+                revisions = await getAllProjectRevisions(project.id);
+             } catch(e) {
+                console.error(`[Processor] History fetch failed for ${project.id}:`, e);
+                logToUI(uiId, "Failed to fetch history list. Falling back to latest.", "warn");
+             }
+        }
+
+        if (revisions.length === 0) {
+            isLatestOnly = true;
+            let v = project.current_version ?? project.latest_version?.version;
+            if (v === undefined) v = project.revision_number;
+            
+            if (v === undefined) {
+                 try {
+                     const meta = await getProjectById(project.id);
+                     v = meta.current_version;
+                 } catch(e) {
+                     console.warn(`[Processor] Failed to recover version for project ${project.id}:`, e);
+                 }
+            }
+            if (v === undefined) v = 1;
+
+            revisions = [{
+                version: v,
+                created_at: project.created_at || new Date().toISOString(),
+                created_by: project.created_by,
+                _isLatest: true
+            }];
+        } else {
+             // Dedupe and Sort
+             const uniqueRevisions = [];
+             const seenVersions = new Set();
+             for (const r of revisions) {
+                if (!seenVersions.has(r.version)) {
+                    seenVersions.add(r.version);
+                    uniqueRevisions.push(r);
+                }
+             }
+             revisions = uniqueRevisions.sort((a, b) => (a.version || 0) - (b.version || 0));
+        }
+
+        console.log(`[Processor] Targeted revisions for ${project.slug}: ${revisions.length} (History Mode: ${includeHistory})`);
+
+        // UI Updates for Buttons
+        const skipRevBtn = document.getElementById(`skip-rev-${uiId}`);
+        const skipProjBtn = document.getElementById(`skip-proj-${uiId}`);
+        const progBar = document.getElementById(`progress-${uiId}`);
+        
+        if (skipRevBtn) skipRevBtn.style.display = 'inline-block';
+        if (skipProjBtn) skipProjBtn.style.display = 'inline-block';
+        if (progBar) {
+            progBar.style.display = 'block';
+            progBar.max = revisions.length;
+            progBar.value = 0;
+        }
+
+        // Save Project Meta
+        if (savePrompts) {
+             const metaFiles = {};
+             if (!isLatestOnly) {
+                metaFiles['project_history.json'] = new TextEncoder().encode(JSON.stringify(revisions, null, 2));
+             }
+             try {
+                const fullMeta = await getProjectById(project.id);
+                metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
+             } catch(e) { 
+                metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
+             }
+             await writer.add(`${projectFolderName}`, metaFiles);
+        }
+
+        let commitLog = "";
+
+        // PROCESSING LOOP
+        for (let i = 0; i < revisions.length; i++) {
+            if (appState.stopRequested) throw new Error("Stopped by user");
+            
+            const rev = revisions[i];
+            const vNum = rev.version;
+            
+            const targetPath = (isLatestOnly) 
+                ? `${projectFolderName}` 
+                : `${projectFolderName}/revisions/${vNum}`;
+
+            const progressMsg = `Rev ${vNum} (${i+1}/${revisions.length})`;
+            updateStatus(uiId, 'loading', progressMsg);
+            logToUI(uiId, `Processing ${progressMsg}...`);
+            if (progBar) progBar.value = i;
+
+            let success = false;
+            let attempts = 0;
+            const MAX_ATTEMPTS = 5;
+
+            while (!success && attempts < MAX_ATTEMPTS) {
+                attempts++;
+                const controller = new AbortController();
+
+                const skipSignalPromise = new Promise((_, reject) => {
+                    appState.projectSignals[uiId] = { 
+                        skipRev: () => reject(new Error("USER_SKIP_REV")),
+                        skipProj: () => reject(new Error("USER_SKIP_PROJ"))
+                    };
+                });
+                const timeoutPromise = new Promise((_, reject) => 
+                    setTimeout(() => reject(new Error("REV_TIMEOUT")), REVISION_TIMEOUT_MS)
+                );
+
+                try {
+                    const taskPromise = (async () => {
+                        try {
+                            const files = {};
+                            const signal = controller.signal;
+                            if (signal.aborted) throw new Error("Aborted before start");
+
+                            if (savePrompts) {
+                                try {
+                                    const revDetails = await getRevisionDetails(project.id, vNum);
+                                    const revData = revDetails.revision || revDetails;
+                                    files['revision_meta.json'] = new TextEncoder().encode(JSON.stringify(revData, null, 2));
+                                    const pText = revData.prompt || revData.ui_prompt;
+                                    if (typeof pText === 'string') {
+                                        files['prompt.txt'] = new TextEncoder().encode(pText);
+                                    }
+                                } catch(e) {
+                                    if (!isLatestOnly) files['meta_error.txt'] = new TextEncoder().encode(e.message);
+                                }
+                            }
+
+                            if (!skipAssets) {
+                                logToUI(uiId, `Rev ${vNum}: Fetching asset list...`);
+                                const assetList = await getAssets(project.id, vNum, signal);
+                                const htmlContent = await getProjectHtml(project.id, vNum, signal);
+                                
+                                if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
+                                
+                                const assetFiles = await processAssets(assetList, project.id, vNum, signal);
+                                Object.assign(files, assetFiles);
+                                
+                                if (htmlContent) {
+                                    files['index.html'] = new TextEncoder().encode(htmlContent);
+                                } else if (!files['index.html']) {
+                                    files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: HTML Source Missing -->`);
+                                }
+                            } else if (Object.keys(files).length === 0) {
+                                files['README.txt'] = new TextEncoder().encode(`Assets skipped.`);
+                            }
+
+                            if (Object.keys(files).length === 0) throw new Error("No files recovered.");
+                            await writer.add(targetPath, files);
+                            return { ok: true };
+                        } catch (e) {
+                            if (signal.aborted || e.name === 'AbortError') return { ok: false, error: new Error('Aborted') };
+                            return { ok: false, error: e };
+                        }
+                    })();
+
+                    const raceResult = await Promise.race([taskPromise, skipSignalPromise, timeoutPromise]);
+                    if (raceResult && !raceResult.ok) throw raceResult.error;
+
+                    const date = rev.created_at || new Date().toISOString();
+                    const author = rev.created_by?.username || username || 'unknown';
+                    const msg = (rev.title || rev.note || rev.description || `Version ${vNum}`).replace(/[\r\n|]+/g, ' ');
+                    commitLog += `${vNum}|${date}|${author}|${msg}\n`;
+                    success = true;
+
+                } catch (revError) {
+                    controller.abort();
+                    
+                    if (revError.message === "USER_SKIP_PROJ") {
+                        logToUI(uiId, "Project skipped by user.", "warn");
+                        commitLog += `${vNum}|${new Date().toISOString()}|system|PROJECT_ABORTED\n`;
+                        i = revisions.length; // Break loop
+                        success = true;
+                    } else if (revError.message === "USER_SKIP_REV") {
+                        logToUI(uiId, `Rev ${vNum} skipped by user.`, "warn");
+                        commitLog += `${vNum}|${new Date().toISOString()}|system|SKIPPED\n`;
+                        success = true;
+                    } else {
+                         console.error(`[Processor] Rev ${vNum} fail attempt ${attempts}:`, revError);
+                         if (attempts >= MAX_ATTEMPTS || revError.message === 'REV_TIMEOUT') {
+                             logToUI(uiId, `❌ Failed Rev ${vNum}: ${revError.message}`, "error");
+                             commitLog += `${vNum}|${new Date().toISOString()}|system|FAILED: ${revError.message}\n`;
+                             if (isLatestOnly) throw revError;
+                             success = true; 
+                         } else {
+                             logToUI(uiId, `⚠️ Retry ${vNum} (${attempts}/${MAX_ATTEMPTS}): ${revError.message}`, "warn");
+                             await new Promise(r => setTimeout(r, 2000 * attempts));
+                         }
+                    }
+                } finally {
+                    delete appState.projectSignals[uiId];
+                }
+            }
+        }
+
+        if (skipRevBtn) skipRevBtn.style.display = 'none';
+        if (skipProjBtn) skipProjBtn.style.display = 'none';
+        if (progBar) progBar.value = revisions.length;
+
+        if (!isLatestOnly) {
+             const readme = generateReadme(project.title || project.slug, revisions.length);
+             const gitignore = `revisions/\nrestore_git.sh\ncommit_log.txt\n.DS_Store\n`;
+             await writer.add(`${projectFolderName}`, {
+                 'README.md': new TextEncoder().encode(readme),
+                 '.gitignore': new TextEncoder().encode(gitignore)
+             });
+        }
+
+        if (mode === 'individual') {
+            const script = (!isLatestOnly) ? generateGitRestoreScript() : null;
+            await writer.finalize(projectFolderName, commitLog, script);
+        } else {
+            const metaFiles = {};
+            if (commitLog) metaFiles['commit_log.txt'] = new TextEncoder().encode(commitLog);
+            if (!isLatestOnly) metaFiles['restore_git.sh'] = new TextEncoder().encode(generateGitRestoreScript());
+            await writer.add(projectFolderName, metaFiles);
+            updateStatus(uiId, 'done', 'Packaged');
+        }
+
+        appState.processedSessionCount++;
+        await updateProjectStatus(project.id, 'done');
+
+    } catch (e) {
+        console.error(`[Processor] Project Failed ${project.slug}:`, e);
+        updateStatus(uiId, 'error', 'Failed');
+        logToUI(uiId, `CRITICAL: ${e.message}`, 'error');
+        await updateProjectStatus(project.id, 'error', e.message);
+    } finally {
+        delete appState.projectSignals[uiId];
+    }
+}

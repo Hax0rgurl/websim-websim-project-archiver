@@ -96,6 +96,7 @@ export async function getAssets(projectId, version, signal) {
                 hasNext = false;
             }
         } catch(e) {
+            if (e.name === 'AbortError' || signal?.aborted) throw e;
             console.error(`[WebSimAPI] ⚠️ Asset fetch page ${page} failed:`, e);
             // If assets fail, we often want to stop this specific asset collection 
             // but not crash the whole process, so we just break the loop
