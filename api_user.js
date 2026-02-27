@@ -10,12 +10,12 @@ export async function getUserProjects(username, cursor = null) {
         const currentUser = await window.websim.getCurrentUser();
         // Check strict equality but case-insensitive
         if (currentUser && username && currentUser.username.toLowerCase() === username.toLowerCase()) {
-            params.set('visibility', 'all');
+            // params.set('visibility', 'all'); // REMOVED: 'all' can trigger strict API filtering or 400s
             params.set('include_private', 'true');
-            params.set('status', 'all'); 
-            // Add extra flag for internal drafts if applicable
+            params.set('include_unlisted', 'true'); // Explicitly request unlisted
+            // params.set('status', 'all'); // REMOVED: Let API default to active/valid to avoid trash/corrupt entries
             params.set('include_drafts', 'true'); 
-            console.log(`[API-User] 🔓 Authenticated as ${currentUser.username}. Including Private & Unlisted projects.`);
+            console.log(`[API-User] 🔓 Authenticated as ${currentUser.username}. Including Private, Unlisted & Draft projects.`);
         } else {
              console.log(`[API-User] 🔒 Public access only. (Logged in: ${currentUser?.username || 'No'}, Target: ${username})`);
         }
@@ -35,6 +35,15 @@ export async function* getAllUserProjectsGenerator(username, startCursor = null,
     const PAGE_SIZE = 50; // Maximize page size
     
     console.log(`[API-User] Generator started for ${username}. Start Cursor: ${cursor || 'INITIAL'}`);
+
+    // Determine authentication status once at start of generator
+    let isMe = false;
+    try {
+        const u = await window.websim.getCurrentUser();
+        if (u && u.username && username && u.username.toLowerCase() === username.toLowerCase()) {
+            isMe = true;
+        }
+    } catch(e) {}
 
     // Add robustness against single page failures
     let consecutiveFailures = 0;
@@ -79,9 +88,9 @@ export async function* getAllUserProjectsGenerator(username, startCursor = null,
             // Yield found projects individually
             for (const p of projects) {
                 if (p) {
-                    // STRICT FILTER: Only yield projects created by the user
-                    // This prevents "remixes other people made" from polluting the backup
-                    if (p.created_by && p.created_by.username && username) {
+                    // STRICT FILTER: Only yield projects created by the user if we are browsing publicly.
+                    // If we are authenticated as 'Me', we trust the API to return relevant projects (including forks/private).
+                    if (!isMe && p.created_by && p.created_by.username && username) {
                          if (p.created_by.username.toLowerCase() !== username.toLowerCase()) {
                              console.log(`[API-User] Skipping project ${p.slug} - Created by ${p.created_by.username}, not ${username}`);
                              continue;

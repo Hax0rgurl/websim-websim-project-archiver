@@ -45,6 +45,7 @@ async function checkUserAuth() {
             cachedCurrentUser = await window.websim.getCurrentUser(); 
         } catch(e) {
             console.warn("Auth check failed:", e);
+            cachedCurrentUser = null;
         }
     }
 
@@ -78,9 +79,12 @@ async function handleMeClick() {
             usernameInput.value = user.username;
             usernameInput.dispatchEvent(new Event('input'));
         } else {
-            alert("Could not detect logged in user.");
+            alert("Could not detect logged in user. Please verify you are signed into WebSim.");
         }
-    } catch(e) { console.warn(e); }
+    } catch(e) { 
+        console.error("Auth Error:", e);
+        alert("Authentication Error: " + e.message);
+    }
 }
 
 const updateDbStats = async () => {

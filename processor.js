@@ -8,7 +8,7 @@ import { updateStatus, logToUI, ELEMENTS } from './ui.js';
 import { batchManager, zipQueue, generateReadme, generateGitRestoreScript } from './zip_manager.js';
 import { formatBytes } from './utils.js';
 
-const REVISION_TIMEOUT_MS = 1000 * 120; // 2 Min
+const REVISION_TIMEOUT_MS = 1000 * 300; // 5 Min (Increased for large assets)
 
 export async function processProject(project, username, options) {
     if (appState.stopRequested) return;
@@ -146,24 +146,24 @@ export async function processProject(project, username, options) {
             progBar.value = 0;
         }
 
-        // Save Project Meta
+        // Prepare Project Meta (Wait to save until success is confirmed)
+        const projectMetaFiles = {};
         if (savePrompts) {
-             const metaFiles = {};
              if (!isLatestOnly) {
-                metaFiles['project_history.json'] = new TextEncoder().encode(JSON.stringify(revisions, null, 2));
+                projectMetaFiles['project_history.json'] = new TextEncoder().encode(JSON.stringify(revisions, null, 2));
              }
              try {
                 // Safely fetch full meta
                 const fullMeta = await getProjectById(project.id);
-                metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
+                projectMetaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
              } catch(e) { 
                 console.warn(`[Processor] Failed to fetch full project meta for ${project.id}:`, e);
-                metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
+                projectMetaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
              }
-             await writer.add(`${projectFolderName}`, metaFiles);
         }
 
         let commitLog = "";
+        let successCount = 0;
 
         // PROCESSING LOOP
         for (let i = 0; i < revisions.length; i++) {
@@ -256,6 +256,7 @@ export async function processProject(project, username, options) {
                     const msg = (rev.title || rev.note || rev.description || `Version ${vNum}`).replace(/[\r\n|]+/g, ' ');
                     commitLog += `${vNum}|${date}|${author}|${msg}\n`;
                     success = true;
+                    successCount++;
 
                 } catch (revError) {
                     controller.abort();
@@ -298,6 +299,15 @@ export async function processProject(project, username, options) {
                  'README.md': new TextEncoder().encode(readme),
                  '.gitignore': new TextEncoder().encode(gitignore)
              });
+        }
+
+        if (successCount === 0 && revisions.length > 0) {
+            throw new Error("All revisions failed to download assets/content.");
+        }
+
+        // Commit Project Metadata now that we have at least one success
+        if (Object.keys(projectMetaFiles).length > 0) {
+            await writer.add(`${projectFolderName}`, projectMetaFiles);
         }
 
         if (mode === 'individual') {

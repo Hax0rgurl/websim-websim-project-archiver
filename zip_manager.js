@@ -65,7 +65,10 @@ export const batchManager = {
     },
 
     async finish(statElement) {
-        if (this.currentSize === 0) return;
+        if (this.currentSize === 0) {
+            console.warn("[Batch] No data to finish (Zip empty).");
+            return;
+        }
         while(this.locked) await new Promise(r => setTimeout(r, 100));
         this.locked = true;
         

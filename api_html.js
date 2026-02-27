@@ -25,7 +25,8 @@ export async function getProjectHtml(projectId, version, signal) {
         const { controller, timeoutId } = createSignal(20000);
         
         const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}`, {
-            signal: controller.signal
+            signal: controller.signal,
+            credentials: 'include' // Fix: Authenticate request
         });
         clearTimeout(timeoutId);
 
@@ -60,7 +61,8 @@ export async function getProjectHtml(projectId, version, signal) {
         const { controller, timeoutId } = createSignal(20000);
 
         const response = await fetch(`${API_BASE}/projects/${projectId}/revisions/${version}/html`, {
-            signal: controller.signal
+            signal: controller.signal,
+            credentials: 'include' // Fix: Authenticate request
         });
         clearTimeout(timeoutId);
 
