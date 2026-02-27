@@ -96,8 +96,9 @@ export async function processProject(project, username, options) {
             
             if (v === undefined) {
                  try {
+                     // Extra safety for API call
                      const meta = await getProjectById(project.id);
-                     v = meta.current_version;
+                     if (meta) v = meta.current_version;
                  } catch(e) {
                      console.warn(`[Processor] Failed to recover version for project ${project.id}:`, e);
                  }
@@ -145,9 +146,11 @@ export async function processProject(project, username, options) {
                 metaFiles['project_history.json'] = new TextEncoder().encode(JSON.stringify(revisions, null, 2));
              }
              try {
+                // Safely fetch full meta
                 const fullMeta = await getProjectById(project.id);
                 metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
              } catch(e) { 
+                console.warn(`[Processor] Failed to fetch full project meta for ${project.id}:`, e);
                 metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
              }
              await writer.add(`${projectFolderName}`, metaFiles);

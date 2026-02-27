@@ -8,8 +8,33 @@ export const ELEMENTS = {
     get statDbPending() { return document.getElementById('stat-db-pending'); },
     get historyStats() { return document.getElementById('history-stats'); },
     get historyList() { return document.getElementById('history-list'); },
-    get historyPanel() { return document.getElementById('history-panel'); }
+    get historyPanel() { return document.getElementById('history-panel'); },
+    get sessionProgress() { return document.getElementById('session-progress'); },
+    get progressFill() { return document.getElementById('progress-fill'); },
+    get progressText() { return document.getElementById('progress-text'); },
+    get progressPercent() { return document.getElementById('progress-percent'); }
 };
+
+export function applyTheme(themeName) {
+    document.documentElement.setAttribute('data-theme', themeName);
+    localStorage.setItem('websim_archiver_theme', themeName);
+}
+
+export function updateSessionProgress(processed, total) {
+    if (!ELEMENTS.sessionProgress) return;
+    ELEMENTS.sessionProgress.style.display = 'flex';
+    
+    if (total > 0) {
+        const pct = Math.min(100, (processed / total) * 100).toFixed(1);
+        ELEMENTS.progressFill.style.width = `${pct}%`;
+        ELEMENTS.progressPercent.textContent = `${pct}%`;
+        ELEMENTS.progressText.textContent = `Processed ${processed} of ${total} projects`;
+    } else {
+        ELEMENTS.progressFill.style.width = '100%';
+        ELEMENTS.progressPercent.textContent = '';
+        ELEMENTS.progressText.textContent = `Processed ${processed} projects (Total unknown)`;
+    }
+}
 
 export function logToUI(projectId, message, type = 'info') {
     const container = document.getElementById(`verbose-${projectId}`);

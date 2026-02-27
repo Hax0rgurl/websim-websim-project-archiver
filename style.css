@@ -10,6 +10,27 @@
   --error: #ef4444;
 }
 
+[data-theme="midnight"] {
+  --bg: #000000;
+  --surface: #111111;
+  --primary: #8b5cf6;
+  --text: #e2e8f0;
+  --text-dim: #64748b;
+  --border: #333333;
+}
+
+[data-theme="retro"] {
+  --bg: #fdf6e3;
+  --surface: #eee8d5;
+  --primary: #d33682;
+  --text: #002b36;
+  --text-dim: #586e75;
+  --border: #93a1a1;
+  --success: #859900;
+  --warning: #b58900;
+  --error: #dc322f;
+}
+
 body {
   background-color: var(--bg);
   color: var(--text);
@@ -171,6 +192,43 @@ button.danger:hover {
   width: 100%;
   margin: 0 auto;
   box-sizing: border-box;
+}
+
+.progress-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.progress-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    color: var(--text-dim);
+    margin-bottom: 0.25rem;
+}
+
+.main-progress-bar {
+    height: 12px;
+    background: var(--bg);
+    border-radius: 6px;
+    overflow: hidden;
+    position: relative;
+    border: 1px solid var(--border);
+}
+
+.main-progress-fill {
+    height: 100%;
+    background: var(--primary);
+    width: 0%;
+    transition: width 0.3s ease;
+    background-image: linear-gradient(45deg,rgba(255,255,255,.15) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.15) 50%,rgba(255,255,255,.15) 75%,transparent 75%,transparent);
+    background-size: 1rem 1rem;
 }
 
 .stats-bar {

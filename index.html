@@ -30,8 +30,13 @@
             <button id="resume-btn" class="secondary" style="display:none;" title="Resume from last saved position">Resume</button>
             <button id="stop-btn" class="stop" disabled>Stop</button>
             <div class="separator" style="width:1px; height:24px; background:var(--border); margin:0 0.5rem;"></div>
-            <button id="download-db-btn" class="secondary" title="Download Database as JSON">Download DB</button>
-            <button id="clear-cache-btn" class="danger" title="Clear Database & Resume Cache">Clear Cache</button>
+            <select id="theme-select" title="Theme">
+                <option value="default">Default Theme</option>
+                <option value="midnight">Midnight Theme</option>
+                <option value="retro">Retro Theme</option>
+            </select>
+            <button id="download-db-btn" class="secondary" title="Download Database as JSON">DB ⬇</button>
+            <button id="clear-cache-btn" class="danger" title="Clear Database & Resume Cache">Reset</button>
             <button id="history-btn" class="secondary">View DB</button>
         </div>
         <div id="auth-status" style="display:none; background:rgba(34,197,94,0.1); color:var(--success); padding:0.5rem 1.5rem; border-bottom:1px solid var(--border); font-size:0.85rem; text-align:center;">
@@ -99,6 +104,20 @@
                     <input type="checkbox" id="skip-archived" checked>
                     <label for="skip-archived" style="cursor:pointer" title="Skip projects already in local catalog">Skip Archived</label>
                 </div>
+                <div class="setting-group" style="grid-column: span 2;">
+                    <label for="filter-name">Filter by Name (Optional)</label>
+                    <input type="text" id="filter-name" placeholder="Regex or partial text...">
+                </div>
+            </div>
+        </div>
+
+        <div id="session-progress" class="progress-section" style="display:none;">
+            <div class="progress-header">
+                <span id="progress-text">Processing...</span>
+                <span id="progress-percent">0%</span>
+            </div>
+            <div class="main-progress-bar">
+                <div id="progress-fill" class="main-progress-fill"></div>
             </div>
         </div>
 

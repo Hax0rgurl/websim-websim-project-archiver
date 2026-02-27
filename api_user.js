@@ -27,7 +27,7 @@ export async function getUserProjects(username, cursor = null) {
     return makeRequest(`/users/${username}/projects?${params.toString()}`);
 }
 
-export async function* getAllUserProjectsGenerator(username, startCursor = null, onCursorSaved = null) {
+export async function* getAllUserProjectsGenerator(username, startCursor = null, onCursorSaved = null, onMeta = null) {
     let hasNext = true;
     let cursor = startCursor;
     let pageCount = 0;
@@ -64,6 +64,10 @@ export async function* getAllUserProjectsGenerator(username, startCursor = null,
             }
 
             console.log(`[API-User] Page ${pageCount + 1} returned ${projects.length} projects.`);
+            
+            if (meta && onMeta) {
+                try { onMeta(meta); } catch(e) { console.warn("[API-User] onMeta callback failed", e); }
+            }
 
             if (projects.length > 0) {
                 // Unwrap logic

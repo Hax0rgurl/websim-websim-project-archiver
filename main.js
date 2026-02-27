@@ -3,7 +3,7 @@ import { upsertProject, getProjectCounts, getAllProjects, isProjectArchived, ini
 import { appState, SETTINGS, RESUME } from './state.js';
 import { batchManager, zipQueue } from './zip_manager.js';
 import { processProject } from './processor.js';
-import { ELEMENTS, createProjectElement, updateStatus } from './ui.js';
+import { ELEMENTS, createProjectElement, updateStatus, applyTheme, updateSessionProgress } from './ui.js';
 import { formatBytes, withTimeout } from './utils.js';
 
 // --- Global Vars for UI References ---
@@ -20,6 +20,8 @@ const delayInput = document.getElementById('delay-ms');
 const skipForksInput = document.getElementById('skip-forks');
 const includeHistoryInput = document.getElementById('include-history');
 const skipArchivedInput = document.getElementById('skip-archived');
+const themeSelect = document.getElementById('theme-select');
+const filterNameInput = document.getElementById('filter-name');
 
 let cachedCurrentUser = null;
 
@@ -38,10 +40,14 @@ async function checkUserAuth() {
     }
 
     if (!cachedCurrentUser) {
-        try { cachedCurrentUser = await window.websim.getCurrentUser(); } catch(e) {}
+        try { 
+            cachedCurrentUser = await window.websim.getCurrentUser(); 
+        } catch(e) {
+            console.warn("Auth check failed:", e);
+        }
     }
 
-    if (cachedCurrentUser && cachedCurrentUser.username.toLowerCase() === val.toLowerCase()) {
+    if (cachedCurrentUser && cachedCurrentUser.username && cachedCurrentUser.username.toLowerCase() === val.toLowerCase()) {
         usernameInput.classList.add('verified');
         if (meBtn) {
             meBtn.textContent = "Clear";
@@ -148,6 +154,7 @@ async function startBackup(isResume = false) {
     const promptMode = document.getElementById('prompt-mode').value;
     const includeHistory = includeHistoryInput.checked || promptMode === 'only'; 
     const skipArchived = skipArchivedInput.checked;
+    const nameFilter = filterNameInput.value.trim();
     
     const startDate = dateStartInput.value ? new Date(dateStartInput.value) : null;
     const endDate = dateEndInput.value ? new Date(dateEndInput.value) : null;
@@ -184,16 +191,36 @@ async function startBackup(isResume = false) {
     usernameInput.disabled = true;
 
     const activeTasks = new Set();
-    
+    let estimatedTotal = 0;
+    let totalProcessed = appState.processedSessionCount;
+
     try {
         const onCursorSaved = (nextCursor) => {
             RESUME.save(username, nextCursor, appState.processedSessionCount, appState.totalProcessedBytes);
         };
+        
+        const onMeta = (meta) => {
+            if (meta && meta.total_count) {
+                estimatedTotal = meta.total_count;
+                updateSessionProgress(totalProcessed, estimatedTotal);
+            }
+        };
 
-        const generator = getAllUserProjectsGenerator(username, startCursor, onCursorSaved);
+        const generator = getAllUserProjectsGenerator(username, startCursor, onCursorSaved, onMeta);
         
         for await (const project of generator) {
             if (appState.stopRequested) break;
+
+            if (nameFilter) {
+                try {
+                    const re = new RegExp(nameFilter, 'i');
+                    if (!re.test(project.slug || '') && !re.test(project.title || '')) continue;
+                } catch(e) {
+                     // Fallback for bad regex: simple includes
+                     const n = (project.slug + " " + project.title).toLowerCase();
+                     if (!n.includes(nameFilter.toLowerCase())) continue;
+                }
+            }
 
             if (startDate || endDate) {
                 const pDate = new Date(project.created_at);
@@ -229,13 +256,17 @@ async function startBackup(isResume = false) {
                 } catch (err) {
                     updateStatus(project.id, 'error', err.message.includes('Timeout') ? 'Timeout' : 'Failed');
                 } finally {
+                    totalProcessed++;
+                    updateSessionProgress(totalProcessed, estimatedTotal);
                     await updateDbStats();
                 }
             })();
 
             activeTasks.add(taskPromise);
             taskPromise.finally(() => activeTasks.delete(taskPromise));
-            await new Promise(r => setTimeout(r, 200));
+            
+            // Allow UI to breathe
+            await new Promise(r => setTimeout(r, 100));
         }
 
         if (activeTasks.size > 0) await Promise.allSettled(activeTasks);
@@ -318,6 +349,12 @@ document.getElementById('clear-cache-btn')?.addEventListener('click', async () =
     ELEMENTS.statSize.textContent = '0 Bytes';
     await updateDbStats();
 });
+
+// Theme Init
+themeSelect.addEventListener('change', (e) => applyTheme(e.target.value));
+const savedTheme = localStorage.getItem('websim_archiver_theme') || 'default';
+applyTheme(savedTheme);
+themeSelect.value = savedTheme;
 
 // Init
 const s = SETTINGS.get();
