@@ -10,12 +10,12 @@ export async function getUserProjects(username, cursor = null) {
         const currentUser = await window.websim.getCurrentUser();
         // Check strict equality but case-insensitive
         if (currentUser && username && currentUser.username.toLowerCase() === username.toLowerCase()) {
-            // params.set('visibility', 'all'); // REMOVED: 'all' can trigger strict API filtering or 400s
+            params.set('visibility', 'all'); 
             params.set('include_private', 'true');
-            params.set('include_unlisted', 'true'); // Explicitly request unlisted
-            // params.set('status', 'all'); // REMOVED: Let API default to active/valid to avoid trash/corrupt entries
+            params.set('include_unlisted', 'true');
+            params.set('status', 'all');
             params.set('include_drafts', 'true'); 
-            console.log(`[API-User] 🔓 Authenticated as ${currentUser.username}. Including Private, Unlisted & Draft projects.`);
+            console.log(`[API-User] 🔓 Authenticated as ${currentUser.username}. Requesting ALL visibility modes.`);
         } else {
              console.log(`[API-User] 🔒 Public access only. (Logged in: ${currentUser?.username || 'No'}, Target: ${username})`);
         }

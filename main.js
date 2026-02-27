@@ -61,6 +61,7 @@ async function checkUserAuth() {
             };
         }
         document.getElementById('auth-status').style.display = 'block';
+        document.getElementById('auth-status').textContent = `🔒 Authenticated as ${cachedCurrentUser.username}: Private & Unlisted projects included.`;
     } else {
         usernameInput.classList.remove('verified');
         if (meBtn) {
@@ -180,10 +181,12 @@ async function startBackup(isResume = false) {
         }
     } else {
         appState.processedSessionCount = 0;
+        appState.skippedSessionCount = 0;
         appState.totalProcessedBytes = 0;
         RESUME.clear(username);
         ELEMENTS.projectList.innerHTML = '';
         ELEMENTS.statSize.textContent = '0 Bytes';
+        if(ELEMENTS.statSkipped) ELEMENTS.statSkipped.textContent = '0';
     }
     
     await updateDbStats();
@@ -263,6 +266,8 @@ async function startBackup(isResume = false) {
             const isDone = await isProjectArchived(project.id);
             if (skipArchived && isDone) {
                 updateStatus(project.id, 'done', 'Skipped (In DB)');
+                appState.skippedSessionCount++;
+                if(ELEMENTS.statSkipped) ELEMENTS.statSkipped.textContent = appState.skippedSessionCount;
                 continue;
             }
 
