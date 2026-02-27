@@ -104,9 +104,13 @@
                     <input type="checkbox" id="skip-archived" checked>
                     <label for="skip-archived" style="cursor:pointer" title="Skip projects already in local catalog">Skip Archived</label>
                 </div>
-                <div class="setting-group" style="grid-column: span 2;">
-                    <label for="filter-name">Filter by Name (Optional)</label>
-                    <input type="text" id="filter-name" placeholder="Regex or partial text...">
+                <div class="setting-group">
+                    <label for="filter-name">Include Name (Regex/Text)</label>
+                    <input type="text" id="filter-name" placeholder="e.g. 'game', 'test'">
+                </div>
+                <div class="setting-group">
+                    <label for="filter-exclude">Exclude Name (Regex/Text)</label>
+                    <input type="text" id="filter-exclude" placeholder="e.g. 'broken', 'tmp'">
                 </div>
             </div>
         </div>
@@ -118,6 +122,10 @@
             </div>
             <div class="main-progress-bar">
                 <div id="progress-fill" class="main-progress-fill"></div>
+            </div>
+            <div class="progress-stats">
+                <span id="stat-speed">0 KB/s</span>
+                <span id="stat-eta">ETA: --:--</span>
             </div>
         </div>
 

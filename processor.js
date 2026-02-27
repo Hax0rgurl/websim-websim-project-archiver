@@ -62,7 +62,14 @@ export async function processProject(project, username, options) {
                     
                     const a = document.createElement('a');
                     a.href = URL.createObjectURL(blob);
-                    a.download = `${username}_${project.slug || project.id}.zip`;
+                    
+                    // Theme-based Naming
+                    const theme = localStorage.getItem('websim_archiver_theme');
+                    let suffix = '';
+                    if (theme === 'retro') suffix = '_retro';
+                    else if (theme === 'midnight') suffix = '_dark';
+                    
+                    a.download = `${username}_${project.slug || project.id}${suffix}.zip`;
                     a.click();
                     URL.revokeObjectURL(a.href);
                 }, uiId);

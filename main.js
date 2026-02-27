@@ -22,6 +22,7 @@ const includeHistoryInput = document.getElementById('include-history');
 const skipArchivedInput = document.getElementById('skip-archived');
 const themeSelect = document.getElementById('theme-select');
 const filterNameInput = document.getElementById('filter-name');
+const filterExcludeInput = document.getElementById('filter-exclude');
 
 let cachedCurrentUser = null;
 
@@ -155,6 +156,7 @@ async function startBackup(isResume = false) {
     const includeHistory = includeHistoryInput.checked || promptMode === 'only'; 
     const skipArchived = skipArchivedInput.checked;
     const nameFilter = filterNameInput.value.trim();
+    const excludeFilter = filterExcludeInput.value.trim();
     
     const startDate = dateStartInput.value ? new Date(dateStartInput.value) : null;
     const endDate = dateEndInput.value ? new Date(dateEndInput.value) : null;
@@ -193,6 +195,7 @@ async function startBackup(isResume = false) {
     const activeTasks = new Set();
     let estimatedTotal = 0;
     let totalProcessed = appState.processedSessionCount;
+    const sessionStartTime = Date.now();
 
     try {
         const onCursorSaved = (nextCursor) => {
@@ -202,7 +205,7 @@ async function startBackup(isResume = false) {
         const onMeta = (meta) => {
             if (meta && meta.total_count) {
                 estimatedTotal = meta.total_count;
-                updateSessionProgress(totalProcessed, estimatedTotal);
+                updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
             }
         };
 
@@ -211,14 +214,29 @@ async function startBackup(isResume = false) {
         for await (const project of generator) {
             if (appState.stopRequested) break;
 
+            // Include Filter
             if (nameFilter) {
                 try {
                     const re = new RegExp(nameFilter, 'i');
                     if (!re.test(project.slug || '') && !re.test(project.title || '')) continue;
                 } catch(e) {
-                     // Fallback for bad regex: simple includes
                      const n = (project.slug + " " + project.title).toLowerCase();
                      if (!n.includes(nameFilter.toLowerCase())) continue;
+                }
+            }
+
+            // Exclude Filter
+            if (excludeFilter) {
+                try {
+                    const re = new RegExp(excludeFilter, 'i');
+                    if (re.test(project.slug || '') || re.test(project.title || '')) {
+                        // Optional: Log skipped
+                        console.log(`Skipped ${project.slug} due to exclude filter: ${excludeFilter}`);
+                        continue;
+                    }
+                } catch(e) {
+                     const n = (project.slug + " " + project.title).toLowerCase();
+                     if (n.includes(excludeFilter.toLowerCase())) continue;
                 }
             }
 
@@ -257,7 +275,7 @@ async function startBackup(isResume = false) {
                     updateStatus(project.id, 'error', err.message.includes('Timeout') ? 'Timeout' : 'Failed');
                 } finally {
                     totalProcessed++;
-                    updateSessionProgress(totalProcessed, estimatedTotal);
+                    updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
                     await updateDbStats();
                 }
             })();

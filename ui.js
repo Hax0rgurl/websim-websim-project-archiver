@@ -12,7 +12,9 @@ export const ELEMENTS = {
     get sessionProgress() { return document.getElementById('session-progress'); },
     get progressFill() { return document.getElementById('progress-fill'); },
     get progressText() { return document.getElementById('progress-text'); },
-    get progressPercent() { return document.getElementById('progress-percent'); }
+    get progressPercent() { return document.getElementById('progress-percent'); },
+    get statSpeed() { return document.getElementById('stat-speed'); },
+    get statEta() { return document.getElementById('stat-eta'); }
 };
 
 export function applyTheme(themeName) {
@@ -20,19 +22,48 @@ export function applyTheme(themeName) {
     localStorage.setItem('websim_archiver_theme', themeName);
 }
 
-export function updateSessionProgress(processed, total) {
+export function updateSessionProgress(processed, total, startTime, currentBytes) {
     if (!ELEMENTS.sessionProgress) return;
     ELEMENTS.sessionProgress.style.display = 'flex';
     
+    // Progress Bar
     if (total > 0) {
         const pct = Math.min(100, (processed / total) * 100).toFixed(1);
         ELEMENTS.progressFill.style.width = `${pct}%`;
         ELEMENTS.progressPercent.textContent = `${pct}%`;
-        ELEMENTS.progressText.textContent = `Processed ${processed} of ${total} projects`;
+        ELEMENTS.progressText.textContent = `Processed ${processed} / ${total}`;
     } else {
         ELEMENTS.progressFill.style.width = '100%';
         ELEMENTS.progressPercent.textContent = '';
-        ELEMENTS.progressText.textContent = `Processed ${processed} projects (Total unknown)`;
+        ELEMENTS.progressText.textContent = `Processed ${processed} ...`;
+    }
+
+    // Speed & ETA
+    if (startTime && currentBytes > 0) {
+        const elapsedSeconds = (Date.now() - startTime) / 1000;
+        if (elapsedSeconds > 1) {
+            const bytesPerSec = currentBytes / elapsedSeconds;
+            // Format Speed
+            const speedStr = bytesPerSec > 1024 * 1024 
+                ? `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s` 
+                : `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+            
+            if (ELEMENTS.statSpeed) ELEMENTS.statSpeed.textContent = speedStr;
+
+            // Calc ETA
+            if (total > 0 && processed > 0) {
+                const avgTimePerItem = elapsedSeconds / processed;
+                const remainingItems = total - processed;
+                const remainingSeconds = remainingItems * avgTimePerItem;
+                
+                let etaStr = '--:--';
+                if (remainingSeconds < 60) etaStr = `${Math.ceil(remainingSeconds)}s`;
+                else if (remainingSeconds < 3600) etaStr = `${Math.floor(remainingSeconds/60)}m ${Math.ceil(remainingSeconds%60)}s`;
+                else etaStr = `${(remainingSeconds/3600).toFixed(1)}h`;
+
+                if (ELEMENTS.statEta) ELEMENTS.statEta.textContent = `ETA: ${etaStr}`;
+            }
+        }
     }
 }
 
