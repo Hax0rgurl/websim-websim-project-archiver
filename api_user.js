@@ -5,19 +5,16 @@ export async function getUserProjects(username, cursor = null) {
     params.set('first', '100'); // Maximize page size
     if (cursor) params.set('after', cursor);
     
-    // Check Authentication
+    // Check Authentication (Context-aware enhancement to the basic pattern)
     try {
         const currentUser = await window.websim.getCurrentUser();
         // Check strict equality but case-insensitive
         if (currentUser && username && currentUser.username.toLowerCase() === username.toLowerCase()) {
             params.set('visibility', 'all');
             params.set('include_private', 'true');
-            params.set('status', 'all'); 
-            // Add extra flag for internal drafts if applicable
+            // params.set('status', 'all'); // Removed to strictly follow standard fetch pattern unless necessary
             params.set('include_drafts', 'true'); 
             console.log(`[API-User] 🔓 Authenticated as ${currentUser.username}. Including Private & Unlisted projects.`);
-        } else {
-             console.log(`[API-User] 🔒 Public access only. (Logged in: ${currentUser?.username || 'No'}, Target: ${username})`);
         }
     } catch (e) {
         console.warn("[API-User] Auth check failed, defaulting to public.", e);
@@ -28,79 +25,64 @@ export async function getUserProjects(username, cursor = null) {
 }
 
 export async function* getAllUserProjectsGenerator(username, startCursor = null, onCursorSaved = null, onMeta = null) {
-    let hasNext = true;
-    let cursor = startCursor;
+    let hasNextPage = true;
+    let afterCursor = startCursor;
     let pageCount = 0;
     const MAX_PAGES = 5000;
     
-    console.log(`[API-User] Generator started for ${username}. Start Cursor: ${cursor || 'INITIAL'}`);
+    console.log(`[API-User] Generator started for ${username}. Start Cursor: ${afterCursor || 'INITIAL'}`);
 
-    let consecutiveFailures = 0;
-
-    while(hasNext && pageCount < MAX_PAGES) {
-        console.log(`[API-User] Fetching page ${pageCount + 1} (Cursor: ${cursor})...`);
+    while(hasNextPage && pageCount < MAX_PAGES) {
+        console.log(`[API-User] Fetching page ${pageCount + 1} (Cursor: ${afterCursor})...`);
         
         try {
-            const response = await getUserProjects(username, cursor);
-            consecutiveFailures = 0;
+            const response = await getUserProjects(username, afterCursor);
             
-            let rawItems = [];
-            let meta = null;
-
-            // Strict adherence to specified structure: response.projects.data
+            // 3. Process the page
             if (response?.projects?.data) {
-                rawItems = response.projects.data;
-                meta = response.projects.meta;
-            } else if (response?.data) {
-                // Fallback for flat structure if API varies
-                rawItems = response.data;
-                meta = response.meta;
-            } else {
-                 console.warn("[API-User] Unknown response shape:", response);
-            }
+                const rawItems = response.projects.data;
+                const meta = response.projects.meta;
+                
+                console.log(`[API-User] Page ${pageCount + 1} returned ${rawItems.length} items.`);
 
-            console.log(`[API-User] Page ${pageCount + 1} returned ${rawItems.length} items.`);
-            
-            if (meta && onMeta) {
-                try { onMeta(meta); } catch(e) { console.warn("[API-User] onMeta callback failed", e); }
-            }
-
-            // Unwrap items based on Data Structure Note:
-            // "Each item in the returned array contains: project: { ... }, site: { ... }"
-            const projects = rawItems.map(item => {
-                if (item.project && item.project.id) return item.project;
-                if (item.id) return item; // Already unwrapped
-                return null;
-            }).filter(p => p !== null);
-
-            for (const p of projects) {
-                // STRICT FILTER: Check ownership
-                if (p.created_by && p.created_by.username && username) {
-                     if (p.created_by.username.toLowerCase() !== username.toLowerCase()) {
-                         console.log(`[API-User] Skipping project ${p.slug} - Created by ${p.created_by.username}, not ${username}`);
-                         continue;
-                     }
+                if (meta && onMeta) {
+                    try { onMeta(meta); } catch(e) { console.warn("[API-User] onMeta callback failed", e); }
                 }
-                yield p;
-            }
 
-            if (meta && meta.has_next_page && meta.end_cursor) {
-                cursor = meta.end_cursor;
-                if (onCursorSaved) onCursorSaved(cursor);
+                // Process items
+                for (const item of rawItems) {
+                    // Structure Note: Each item contains: project: { ... }, site: { ... }
+                    if (item.project) {
+                        const p = item.project;
+                        // Ensure context if missing (API snippet doesn't list created_by, but we need it for DB/UI)
+                        if (!p.created_by && !p.username) {
+                            p.created_by = { username: username };
+                        }
+                        yield p;
+                    } else if (item.id && item.title) {
+                        // Fallback if structure is already unwrapped
+                        yield item;
+                    }
+                }
+
+                // 4. Update cursor for next iteration
+                if (meta) {
+                    hasNextPage = meta.has_next_page;
+                    afterCursor = meta.end_cursor;
+                    if (onCursorSaved && afterCursor) onCursorSaved(afterCursor);
+                } else {
+                    hasNextPage = false;
+                }
             } else {
-                console.log(`[API-User] No more pages available.`);
-                hasNext = false;
+                console.warn("[API-User] Response missing 'projects.data'. Stopping.");
+                hasNextPage = false;
             }
 
         } catch (e) {
             console.error(`[API-User] Error fetching page ${pageCount + 1}:`, e);
-            consecutiveFailures++;
-            if (consecutiveFailures > 3) {
-                 console.error("[API-User] Too many consecutive failures. Stopping generator.");
-                 throw e;
-            }
-            await new Promise(r => setTimeout(r, 5000));
-            continue;
+            // Stop on error to avoid infinite loops in generator
+            hasNextPage = false; 
+            throw e;
         }
         pageCount++;
     }
