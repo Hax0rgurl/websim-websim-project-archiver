@@ -39,8 +39,21 @@ export async function getProjectHtml(projectId, version, signal) {
             
             // Check common fields where HTML content might be stored
             if (rev.html) return rev.html;
-            if (rev.content && typeof rev.content === 'string') return rev.content;
-            if (rev.content && rev.content.html) return rev.content.html;
+            
+            if (rev.content) {
+                if (typeof rev.content === 'string') {
+                    // Detect if content is actually stringified JSON wrapper
+                    if (rev.content.trim().startsWith('{')) {
+                        try {
+                            const parsed = JSON.parse(rev.content);
+                            if (parsed.html) return parsed.html;
+                            if (parsed.content) return parsed.content;
+                        } catch(e) {}
+                    }
+                    return rev.content;
+                }
+                if (rev.content.html) return rev.content.html;
+            }
             // Extra fallback fields for various API versions
             if (rev.source) return rev.source;
             if (rev.code) return rev.code;

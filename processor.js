@@ -257,7 +257,16 @@ export async function processProject(project, username, options) {
                                     const localizedHtml = localizeHtml(htmlContent, urlMap);
                                     files['index.html'] = new TextEncoder().encode(localizedHtml);
                                 } else if (!files['index.html']) {
-                                    files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: HTML Source Missing -->`);
+                                    // Fallback: Check if we have a main script and create a skeleton
+                                    const jsFiles = Object.keys(files).filter(f => f.endsWith('.js') && !f.includes('websim.js'));
+                                    if (jsFiles.length > 0) {
+                                        const mainJs = jsFiles.find(f => f.includes('main') || f.includes('index') || f.includes('game')) || jsFiles[0];
+                                        const skeleton = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Restored Project</title><script src="./websim.js"></script></head><body><div id="root"></div><script type="module" src="./${mainJs}"></script></body></html>`;
+                                        files['index.html'] = new TextEncoder().encode(skeleton);
+                                        logToUI(uiId, `Generated skeleton HTML linking to ${mainJs}`, 'warn');
+                                    } else {
+                                        files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: HTML Source Missing and no JS found -->`);
+                                    }
                                 }
                                 
                                 // Add WebSim Shim

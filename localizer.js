@@ -23,22 +23,33 @@ export const WEBSIM_SHIM = `
             this.clientId = LOCAL_USER.id;
         }
         async initialize() { console.log("[WebsimSocket] Mock initialized"); }
-        subscribePresence(cb) { return () => {}; }
-        subscribeRoomState(cb) { return () => {}; }
+        subscribePresence(cb) { 
+            if(typeof cb === 'function') setTimeout(() => cb(this.presence), 0);
+            return () => {}; 
+        }
+        subscribeRoomState(cb) { 
+            if(typeof cb === 'function') setTimeout(() => cb(this.roomState), 0);
+            return () => {}; 
+        }
         subscribePresenceUpdateRequests(cb) { return () => {}; }
         updatePresence(data) { Object.assign(this.presence, data); }
         updateRoomState(data) { Object.assign(this.roomState, data); }
         requestPresenceUpdate() {}
         send() {}
         collection(name) {
-            return {
-                subscribe: () => () => {},
-                getList: () => [],
+            const collectionData = [];
+            const mockCollection = {
+                subscribe: (cb) => {
+                    if (typeof cb === 'function') setTimeout(() => cb(collectionData), 0);
+                    return () => {};
+                },
+                getList: () => collectionData,
                 create: async (data) => ({ ...data, id: Date.now().toString(), created_at: new Date().toISOString() }),
                 update: async () => {},
                 delete: async () => {},
-                filter: () => this.collection(name)
+                filter: () => mockCollection
             };
+            return mockCollection;
         }
     }
     window.WebsimSocket = WebsimSocket;
