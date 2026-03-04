@@ -136,6 +136,7 @@ export function createProjectElement(project) {
                 <progress id="progress-${safeId}" value="0" max="100" style="display:none; width:100%;"></progress>
             </div>
             <div class="project-actions">
+                <button id="dl-btn-${safeId}" class="secondary action-btn" title="Download ZIP">Download</button>
                 <button id="debug-toggle-${safeId}" class="secondary" style="font-size:0.7rem; padding:0.25rem 0.5rem;">Debug</button>
                 <button id="skip-rev-${safeId}" class="skip-btn" style="display:none;">Skip Rev</button>
                 <button id="skip-proj-${safeId}" class="skip-btn danger" style="display:none;">Skip Proj</button>

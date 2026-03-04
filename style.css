@@ -273,6 +273,34 @@ button.danger:hover {
   letter-spacing: 0.05em;
 }
 
+.projects-toolbar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.75rem;
+}
+.projects-toolbar .toolbar-left {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
+.projects-toolbar label {
+    font-weight: 600;
+    font-size: 0.9rem;
+    cursor: pointer;
+    color: var(--text);
+}
+.projects-toolbar input {
+    width: 1.2rem;
+    height: 1.2rem;
+    margin: 0;
+    min-width: auto;
+    accent-color: var(--primary);
+}
 .project-list {
   display: flex;
   flex-direction: column;
@@ -350,6 +378,22 @@ button.danger:hover {
     margin-left: auto;
     display: flex;
     gap: 0.5rem;
+    align-items: center;
+}
+
+.action-btn {
+    font-size: 0.75rem;
+    padding: 0.35rem 0.75rem;
+    background: transparent;
+    border: 1px solid var(--primary);
+    color: var(--primary);
+    font-weight: 600;
+    transition: all 0.2s;
+}
+
+.action-btn:hover {
+    background: var(--primary);
+    color: white;
 }
 
 .skip-btn {

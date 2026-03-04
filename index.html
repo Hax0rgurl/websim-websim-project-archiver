@@ -31,11 +31,7 @@
             <button id="download-btn" disabled>Download Selected</button>
             <button id="stop-btn" class="stop" disabled>Stop</button>
             <div class="separator" style="width:1px; height:24px; background:var(--border); margin:0 0.5rem;"></div>
-            <div id="selection-controls" style="display:none; gap:0.5rem;">
-                <button id="select-all-btn" class="secondary" style="font-size:0.8rem; padding:0.3rem 0.6rem;">All</button>
-                <button id="select-none-btn" class="secondary" style="font-size:0.8rem; padding:0.3rem 0.6rem;">None</button>
-                <div class="separator" style="width:1px; height:24px; background:var(--border); margin:0 0.5rem;"></div>
-            </div>
+
             <select id="theme-select" title="Theme">
                 <option value="default">Default Theme</option>
                 <option value="midnight">Midnight Theme</option>
@@ -152,6 +148,14 @@
                 <span class="stat-val" id="stat-size">0 Bytes</span>
                 <span class="stat-label">Session Download</span>
             </div>
+        </div>
+
+        <div id="projects-toolbar" class="projects-toolbar" style="display:none;">
+            <div class="toolbar-left">
+                 <input type="checkbox" id="select-all-cb" checked>
+                 <label for="select-all-cb">Select All</label>
+            </div>
+            <span id="selection-stats">0 selected</span>
         </div>
 
         <div id="project-list" class="project-list">

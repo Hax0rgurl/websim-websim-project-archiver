@@ -13,9 +13,9 @@ const scanBtn = document.getElementById('scan-btn');
 const downloadBtn = document.getElementById('download-btn');
 const stopBtn = document.getElementById('stop-btn');
 
-const selectAllBtn = document.getElementById('select-all-btn');
-const selectNoneBtn = document.getElementById('select-none-btn');
-const selectionControls = document.getElementById('selection-controls');
+const selectAllCb = document.getElementById('select-all-cb');
+const projectsToolbar = document.getElementById('projects-toolbar');
+const selectionStats = document.getElementById('selection-stats');
 
 const dateStartInput = document.getElementById('date-start');
 const dateEndInput = document.getElementById('date-end');
@@ -37,9 +37,28 @@ function getSelectedCount() {
 }
 
 function updateSelectionUI() {
-    const count = getSelectedCount();
+    const allCbs = Array.from(document.querySelectorAll('.project-select-cb'));
+    const checkedCbs = allCbs.filter(cb => cb.checked);
+    const count = checkedCbs.length;
+
+    // Update Master Checkbox state
+    if (allCbs.length > 0) {
+        if (checkedCbs.length === 0) {
+            selectAllCb.checked = false;
+            selectAllCb.indeterminate = false;
+        } else if (checkedCbs.length === allCbs.length) {
+            selectAllCb.checked = true;
+            selectAllCb.indeterminate = false;
+        } else {
+            selectAllCb.checked = false;
+            selectAllCb.indeterminate = true;
+        }
+    }
+
+    // Update Button & Stats
     downloadBtn.textContent = count > 0 ? `Download Selected (${count})` : 'Download Selected';
     downloadBtn.disabled = count === 0;
+    if (selectionStats) selectionStats.textContent = `${count} selected`;
 }
 
 function saveSettings() {
@@ -174,7 +193,7 @@ async function startScan(isResume = false) {
     stopBtn.disabled = false;
     stopBtn.textContent = "Stop Scan";
     usernameInput.disabled = true;
-    if (selectionControls) selectionControls.style.display = 'none';
+    if (projectsToolbar) projectsToolbar.style.display = 'none';
 
     // Filters
     const nameFilter = filterNameInput.value.trim();
@@ -253,6 +272,16 @@ async function startScan(isResume = false) {
             const cb = el.querySelector('.project-select-cb');
             if(cb) cb.addEventListener('change', updateSelectionUI);
 
+            // Bind Individual Download Button
+            const dlBtn = el.querySelector(`#dl-btn-${project.id}`);
+            if(dlBtn) {
+                dlBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    // Force individual mode and ignore skipArchived flag for explicit clicks
+                    runDownloadSession([project.id], { mode: 'individual', ignoreSkipArchived: true });
+                };
+            }
+
             ELEMENTS.projectList.appendChild(el);
             scannedCount++;
             
@@ -285,7 +314,7 @@ async function startScan(isResume = false) {
         if (ELEMENTS.sessionProgress) ELEMENTS.sessionProgress.style.display = 'none';
         
         // Show selection controls
-        if (selectionControls) selectionControls.style.display = 'flex';
+        if (projectsToolbar) projectsToolbar.style.display = 'flex';
         
         updateSelectionUI();
         await updateDbStats();
@@ -294,28 +323,33 @@ async function startScan(isResume = false) {
 
 // --- Download Logic ---
 
-async function startDownload() {
+async function runDownloadSession(projectIds, options = {}) {
+    if (appState.isDownloading) return alert("A download session is already in progress.");
+    if (projectIds.length === 0) return alert("No projects specified.");
+
     saveSettings();
     const username = appState.currentUsername;
-    const mode = downloadModeInput.value;
+    
+    // Options / Defaults
+    const mode = options.mode || downloadModeInput.value;
+    const ignoreSkipArchived = options.ignoreSkipArchived || false;
+    
     const includeHistory = includeHistoryInput.checked || document.getElementById('prompt-mode').value === 'only'; 
     const promptMode = document.getElementById('prompt-mode').value;
     const skipArchived = skipArchivedInput.checked;
 
-    // Identify Selected Items
-    const selectedCheckboxes = document.querySelectorAll('.project-select-cb:checked');
-    if (selectedCheckboxes.length === 0) return alert("Select at least one project.");
-
-    const projectIds = Array.from(selectedCheckboxes).map(cb => cb.closest('.project-item').dataset.id);
-    
     appState.isDownloading = true;
     appState.stopRequested = false;
     
+    // UI State
     scanBtn.disabled = true;
     downloadBtn.disabled = true;
     stopBtn.disabled = false;
     stopBtn.textContent = (mode === 'batch') ? "Stop & Save" : "Stop";
     usernameInput.disabled = true;
+    
+    // Disable individual buttons
+    document.querySelectorAll('.action-btn').forEach(b => b.disabled = true);
 
     // Reset Progress Stats
     appState.processedSessionCount = 0;
@@ -345,12 +379,15 @@ async function startDownload() {
                 continue;
             }
 
-            const isDone = await isProjectArchived(pid);
-            if (skipArchived && isDone) {
-                 updateStatus(pid, 'done', 'Skipped (In DB)');
-                 processedCount++;
-                 updateSessionProgress(processedCount, totalToProcess, startTime, appState.totalProcessedBytes);
-                 continue;
+            // Check Archive Status (unless ignored for explicit single downloads)
+            if (!ignoreSkipArchived && skipArchived) {
+                const isDone = await isProjectArchived(pid);
+                if (isDone) {
+                     updateStatus(pid, 'done', 'Skipped (In DB)');
+                     processedCount++;
+                     updateSessionProgress(processedCount, totalToProcess, startTime, appState.totalProcessedBytes);
+                     continue;
+                }
             }
 
             // Concurrency Control
@@ -393,13 +430,23 @@ async function startDownload() {
         stopBtn.disabled = true;
         stopBtn.textContent = "Stop";
         usernameInput.disabled = false;
-        updateSelectionUI(); // Re-enable if items still checked
         
-        if (processedCount === totalToProcess) {
-            // Optional: Alert completion?
-            // alert("Batch download complete.");
-        }
+        // Re-enable individual buttons
+        document.querySelectorAll('.action-btn').forEach(b => b.disabled = false);
+
+        updateSelectionUI(); 
     }
+}
+
+async function startBatchDownload() {
+    // Identify Selected Items
+    const selectedCheckboxes = document.querySelectorAll('.project-select-cb:checked');
+    if (selectedCheckboxes.length === 0) return alert("Select at least one project.");
+
+    const projectIds = Array.from(selectedCheckboxes).map(cb => cb.closest('.project-item').dataset.id);
+    
+    // Batch uses the dropdown setting for mode, and respects skipArchived
+    await runDownloadSession(projectIds);
 }
 
 
@@ -426,7 +473,7 @@ if(resumeBtn) {
     checkResume();
 }
 
-downloadBtn.addEventListener('click', startDownload);
+downloadBtn.addEventListener('click', startBatchDownload);
 
 stopBtn.addEventListener('click', () => {
     appState.stopRequested = true;
@@ -435,14 +482,13 @@ stopBtn.addEventListener('click', () => {
 });
 
 // Selection Helpers
-selectAllBtn.addEventListener('click', () => {
-    document.querySelectorAll('.project-select-cb').forEach(cb => cb.checked = true);
-    updateSelectionUI();
-});
-selectNoneBtn.addEventListener('click', () => {
-    document.querySelectorAll('.project-select-cb').forEach(cb => cb.checked = false);
-    updateSelectionUI();
-});
+if (selectAllCb) {
+    selectAllCb.addEventListener('change', (e) => {
+        const checked = e.target.checked;
+        document.querySelectorAll('.project-select-cb').forEach(cb => cb.checked = checked);
+        updateSelectionUI();
+    });
+}
 
 // History Panel
 document.getElementById('history-btn').addEventListener('click', () => {
