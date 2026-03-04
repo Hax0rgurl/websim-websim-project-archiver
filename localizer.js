@@ -1,4 +1,4 @@
-export const WEBSIM_SHIM = \`
+export const WEBSIM_SHIM = `
 // WebSim API Shim for Local Execution with Custom API Keys
 (function() {
     console.log("[WebSim Shim] Initializing local environment...");
@@ -176,7 +176,7 @@ export const WEBSIM_SHIM = \`
         }
     };
 })();
-\`
+`;
 
 export function localizeHtml(html, assetMap) {
     if (!html) return html;
