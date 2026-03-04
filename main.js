@@ -198,19 +198,36 @@ async function startBackup(isResume = false) {
     const sessionStartTime = Date.now();
 
     try {
+        const projectQueue = [];
+        let scannedCount = 0;
+
+        // --- Phase 1: Scan ---
+        if (ELEMENTS.sessionProgress) {
+            ELEMENTS.sessionProgress.style.display = 'flex';
+            ELEMENTS.progressText.textContent = "Phase 1: Scanning project list...";
+            ELEMENTS.progressFill.style.width = '100%';
+            // Add stripe animation for indeterminate/scanning state
+            ELEMENTS.progressFill.style.animation = 'progress-stripe 1s linear infinite';
+            ELEMENTS.progressPercent.textContent = '';
+        }
+
         const onCursorSaved = (nextCursor) => {
-            RESUME.save(username, nextCursor, appState.processedSessionCount, appState.totalProcessedBytes);
+             // We are scanning everything upfront, so we don't aggressively save cursor here 
+             // to allow 'Resume' to function as 'Retry' if stopped early.
         };
         
         const onMeta = (meta) => {
             if (meta && meta.total_count) {
                 estimatedTotal = meta.total_count;
-                updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
+                // Update Total UI immediately
+                ELEMENTS.statDbTotal.textContent = estimatedTotal;
+                if (ELEMENTS.progressText) ELEMENTS.progressText.textContent = `Scanning... Found ${scannedCount} / ${estimatedTotal}`;
             }
         };
 
         const generator = getAllUserProjectsGenerator(username, startCursor, onCursorSaved, onMeta);
         
+        // Scan Loop - Fetch All First
         for await (const project of generator) {
             if (appState.stopRequested) break;
 
@@ -229,11 +246,7 @@ async function startBackup(isResume = false) {
             if (excludeFilter) {
                 try {
                     const re = new RegExp(excludeFilter, 'i');
-                    if (re.test(project.slug || '') || re.test(project.title || '')) {
-                        // Optional: Log skipped
-                        console.log(`Skipped ${project.slug} due to exclude filter: ${excludeFilter}`);
-                        continue;
-                    }
+                    if (re.test(project.slug || '') || re.test(project.title || '')) continue;
                 } catch(e) {
                      const n = (project.slug + " " + project.title).toLowerCase();
                      if (n.includes(excludeFilter.toLowerCase())) continue;
@@ -249,45 +262,90 @@ async function startBackup(isResume = false) {
             if (skipForks && project.parent_id) continue;
 
             await upsertProject(project);
-            await updateDbStats();
             
+            // Add to UI immediately
             const el = createProjectElement(project);
             ELEMENTS.projectList.appendChild(el);
-
-            if (!project.id) continue;
-
-            const isDone = await isProjectArchived(project.id);
-            if (skipArchived && isDone) {
-                updateStatus(project.id, 'done', 'Skipped (In DB)');
-                continue;
+            
+            // Queue for processing
+            projectQueue.push(project);
+            scannedCount++;
+            
+            // Update Scanning UI
+            if (ELEMENTS.progressText) {
+                const totalStr = estimatedTotal ? `/ ${estimatedTotal}` : '';
+                ELEMENTS.progressText.textContent = `Scanning... Found ${scannedCount} ${totalStr}`;
             }
 
-            while (zipQueue.queue.length > 3) await new Promise(r => setTimeout(r, 1000));
-            while (activeTasks.size >= appState.concurrency) await Promise.race(activeTasks);
-            
-            const taskPromise = (async () => {
-                try {
-                    await withTimeout(
-                        processProject(project, username, { mode, includeHistory, promptMode }), 
-                        1000 * 60 * 30
-                    );
-                } catch (err) {
-                    updateStatus(project.id, 'error', err.message.includes('Timeout') ? 'Timeout' : 'Failed');
-                } finally {
-                    totalProcessed++;
-                    updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
-                    await updateDbStats();
-                }
-            })();
-
-            activeTasks.add(taskPromise);
-            taskPromise.finally(() => activeTasks.delete(taskPromise));
-            
-            // Allow UI to breathe
-            await new Promise(r => setTimeout(r, 100));
+            // Yield to UI
+            if (scannedCount % 5 === 0) await new Promise(r => setTimeout(r, 0));
         }
 
-        if (activeTasks.size > 0) await Promise.allSettled(activeTasks);
+        await updateDbStats();
+
+        if (appState.stopRequested) {
+            console.log("Scan stopped by user.");
+        } else {
+            // --- Phase 2: Process ---
+            console.log(`[Backup] Scan complete. Starting processing of ${projectQueue.length} items.`);
+            
+            // Remove scanning animation
+            ELEMENTS.progressFill.style.animation = 'none';
+            ELEMENTS.progressFill.style.width = '0%';
+            
+            // Update total to actual queue size (filters might have reduced it)
+            estimatedTotal = projectQueue.length;
+            totalProcessed = 0;
+            
+            ELEMENTS.progressText.textContent = `Starting Backup... (0/${estimatedTotal})`;
+
+            for (const project of projectQueue) {
+                if (appState.stopRequested) break;
+
+                // Auto-scroll to current item
+                const el = document.getElementById(`proj-${project.id}`);
+                if (el) {
+                     // Keep UI view relevant
+                     // el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+
+                if (!project.id) continue;
+
+                const isDone = await isProjectArchived(project.id);
+                if (skipArchived && isDone) {
+                    updateStatus(project.id, 'done', 'Skipped (In DB)');
+                    totalProcessed++;
+                    updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
+                    continue;
+                }
+
+                while (zipQueue.queue.length > 3) await new Promise(r => setTimeout(r, 1000));
+                while (activeTasks.size >= appState.concurrency) await Promise.race(activeTasks);
+                
+                const taskPromise = (async () => {
+                    try {
+                        await withTimeout(
+                            processProject(project, username, { mode, includeHistory, promptMode }), 
+                            1000 * 60 * 30
+                        );
+                    } catch (err) {
+                        updateStatus(project.id, 'error', err.message.includes('Timeout') ? 'Timeout' : 'Failed');
+                    } finally {
+                        totalProcessed++;
+                        updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
+                        await updateDbStats();
+                    }
+                })();
+
+                activeTasks.add(taskPromise);
+                taskPromise.finally(() => activeTasks.delete(taskPromise));
+                
+                // Allow UI to breathe
+                await new Promise(r => setTimeout(r, 100));
+            }
+            
+            if (activeTasks.size > 0) await Promise.allSettled(activeTasks);
+        }
 
     } catch (e) {
         console.error("Main loop error:", e);
