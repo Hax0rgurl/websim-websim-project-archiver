@@ -21,7 +21,7 @@ export async function getUserProjects(username, cursor = null) {
     }
     
     console.log(`[API-User] Fetching projects for ${username} with params: ${params.toString()}`);
-    return makeRequest(`/users/${username}/projects?${params.toString()}`);
+    return makeRequest(`/users/${encodeURIComponent(username)}/projects?${params.toString()}`);
 }
 
 export async function* getAllUserProjectsGenerator(username, startCursor = null, onCursorSaved = null, onMeta = null) {
@@ -59,8 +59,10 @@ export async function* getAllUserProjectsGenerator(username, startCursor = null,
                             p.created_by = { username: username };
                         }
                         yield p;
-                    } else if (item.id && item.title) {
+                    } else if (item.id) {
                         // Fallback if structure is already unwrapped
+                        // Allow items without title (will be handled by UI/DB defaults)
+                        if (!item.created_by) item.created_by = { username: username };
                         yield item;
                     }
                 }

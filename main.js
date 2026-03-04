@@ -283,9 +283,20 @@ async function startBackup(isResume = false) {
 
         await updateDbStats();
 
+        if (scannedCount === 0) {
+            ELEMENTS.projectList.innerHTML = `
+                <div style="text-align:center; padding:2rem; color:var(--text-dim);">
+                    <h3>No projects found</h3>
+                    <p>Could not find any projects for user <strong>${username}</strong>.</p>
+                    <p style="font-size:0.8rem">Check the username, privacy settings, or your filters.</p>
+                </div>
+            `;
+            if (ELEMENTS.sessionProgress) ELEMENTS.sessionProgress.style.display = 'none';
+        }
+
         if (appState.stopRequested) {
             console.log("Scan stopped by user.");
-        } else {
+        } else if (scannedCount > 0) {
             // --- Phase 2: Process ---
             console.log(`[Backup] Scan complete. Starting processing of ${projectQueue.length} items.`);
             
