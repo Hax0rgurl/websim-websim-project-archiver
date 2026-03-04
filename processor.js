@@ -42,19 +42,25 @@ export async function processProject(project, username, options) {
     } else {
         writer = {
             add: async (pathPrefix, files) => {
-                const folder = localZip.folder(pathPrefix);
+                // If pathPrefix is empty, write to root. Otherwise create folder.
+                const target = pathPrefix ? localZip.folder(pathPrefix) : localZip;
                 let addedSize = 0;
                 for (const [p, c] of Object.entries(files)) {
-                    folder.file(p, c);
+                    target.file(p, c);
                     addedSize += c.byteLength;
                 }
                 appState.totalProcessedBytes += addedSize;
                 ELEMENTS.statSize.textContent = formatBytes(appState.totalProcessedBytes);
             },
             finalize: async (projectPath, commitLogData, restoreScript) => {
-                const target = projectPath ? localZip.folder(projectPath) : localZip;
-                if (commitLogData) target.file("commit_log.txt", commitLogData);
-                if (restoreScript) target.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
+                // In Individual mode, we want the files at the ZIP root if it's a single export
+                // projectPath is usually the slug. If we ignore it, we write to root.
+                // However, we only ignore it for the "root export" logic. 
+                // Wait, the add() function above respects pathPrefix.
+                // We'll handle the root logic in the calling loop.
+                
+                if (commitLogData) localZip.file("commit_log.txt", commitLogData);
+                if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
                 
                 zipQueue.add(async () => {
                     logToUI(uiId, "Generating ZIP...", "success");
@@ -64,7 +70,6 @@ export async function processProject(project, username, options) {
                     const a = document.createElement('a');
                     a.href = URL.createObjectURL(blob);
                     
-                    // Theme-based Naming
                     const theme = localStorage.getItem('websim_archiver_theme');
                     let suffix = '';
                     if (theme === 'retro') suffix = '_retro';
@@ -81,7 +86,14 @@ export async function processProject(project, username, options) {
     console.log(`[Processor] Processing project: ${project.id} (slug: ${project.slug})`);
     
     try {
+        // Defines the folder name for batch mode. 
+        // For individual mode, we'll try to keep things at the root of the zip.
         const projectFolderName = project.slug || project.id || `project_${project.id}`;
+        
+        // Root path depends on mode. 
+        // Batch: use projectFolderName. 
+        // Individual: use empty string (root of zip).
+        const rootPath = (mode === 'batch') ? projectFolderName : "";
 
         // 1. DETERMINE REVISIONS
         let revisions = [];
@@ -154,14 +166,12 @@ export async function processProject(project, username, options) {
                 metaFiles['project_history.json'] = new TextEncoder().encode(JSON.stringify(revisions, null, 2));
              }
              try {
-                // Safely fetch full meta
                 const fullMeta = await getProjectById(project.id);
                 metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
              } catch(e) { 
-                console.warn(`[Processor] Failed to fetch full project meta for ${project.id}:`, e);
                 metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
              }
-             await writer.add(`${projectFolderName}`, metaFiles);
+             await writer.add(rootPath, metaFiles);
         }
 
         let commitLog = "";
@@ -173,9 +183,16 @@ export async function processProject(project, username, options) {
             const rev = revisions[i];
             const vNum = rev.version;
             
-            const targetPath = (isLatestOnly) 
-                ? `${projectFolderName}` 
-                : `${projectFolderName}/revisions/${vNum}`;
+            // If individual mode, rootPath is empty.
+            // If latest only, goes to root. 
+            // If history, goes to revisions/X.
+            let targetPath;
+            if (isLatestOnly) {
+                targetPath = rootPath;
+            } else {
+                const sub = `revisions/${vNum}`;
+                targetPath = rootPath ? `${rootPath}/${sub}` : sub;
+            }
 
             const progressMsg = `Rev ${vNum} (${i+1}/${revisions.length})`;
             updateStatus(uiId, 'loading', progressMsg);
@@ -297,12 +314,15 @@ export async function processProject(project, username, options) {
                             // Write to revision folder
                             await writer.add(targetPath, files);
                             
-                            // ROOT EXPORT: If this is the latest version, write to root as well
-                            // If isLatestOnly is true, targetPath is already root (projectFolderName).
-                            // If !isLatestOnly, targetPath is .../revisions/X. We want to duplicate to .../
+                            // ROOT EXPORT: If this is the latest version, write to root as well.
+                            // We do this to ensure the ZIP is "Playable" immediately upon extraction.
                             if (!isLatestOnly && (i === revisions.length - 1)) {
                                 console.log(`[Processor] Copying Revision ${vNum} to Project Root...`);
-                                await writer.add(`${projectFolderName}`, files);
+                                // Ensure index.html exists for root export
+                                if (!files['index.html']) {
+                                    logToUI(uiId, "Warning: Root export missing index.html", "warn");
+                                }
+                                await writer.add(rootPath, files);
                             }
 
                             return { ok: true };
@@ -358,7 +378,7 @@ export async function processProject(project, username, options) {
         if (!isLatestOnly) {
              const readme = generateReadme(project.title || project.slug, revisions.length);
              const gitignore = `revisions/\nrestore_git.sh\ncommit_log.txt\n.DS_Store\n`;
-             await writer.add(`${projectFolderName}`, {
+             await writer.add(rootPath, {
                  'README.md': new TextEncoder().encode(readme),
                  '.gitignore': new TextEncoder().encode(gitignore)
              });
@@ -366,12 +386,13 @@ export async function processProject(project, username, options) {
 
         if (mode === 'individual') {
             const script = (!isLatestOnly) ? generateGitRestoreScript() : null;
-            await writer.finalize(projectFolderName, commitLog, script);
+            // finalize() ignores first arg if we handled paths in add(), but we pass rootPath just in case logic changes
+            await writer.finalize(rootPath, commitLog, script);
         } else {
             const metaFiles = {};
             if (commitLog) metaFiles['commit_log.txt'] = new TextEncoder().encode(commitLog);
             if (!isLatestOnly) metaFiles['restore_git.sh'] = new TextEncoder().encode(generateGitRestoreScript());
-            await writer.add(projectFolderName, metaFiles);
+            await writer.add(rootPath, metaFiles);
             updateStatus(uiId, 'done', 'Packaged');
         }
 

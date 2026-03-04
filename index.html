@@ -94,17 +94,19 @@
                         <option value="none">Download Without Prompt History</option>
                     </select>
                 </div>
-                <div class="setting-group checkbox-group">
-                    <input type="checkbox" id="skip-forks">
-                    <label for="skip-forks" style="cursor:pointer">Skip My Forks</label>
-                </div>
-                <div class="setting-group checkbox-group">
-                    <input type="checkbox" id="include-history" checked>
-                    <label for="include-history" style="cursor:pointer; font-weight:bold; color:var(--primary);" title="Fetch all versions and create git script">Download ALL Revisions</label>
-                </div>
-                <div class="setting-group checkbox-group">
-                    <input type="checkbox" id="skip-archived" checked>
-                    <label for="skip-archived" style="cursor:pointer" title="Skip projects already in local catalog">Skip Archived</label>
+                <div class="checkbox-row">
+                    <div class="checkbox-item">
+                        <input type="checkbox" id="skip-forks">
+                        <label for="skip-forks">Skip My Forks</label>
+                    </div>
+                    <div class="checkbox-item">
+                        <input type="checkbox" id="include-history" checked>
+                        <label for="include-history" style="font-weight:bold; color:var(--primary);" title="Fetch all versions and create git script">Download ALL Revisions</label>
+                    </div>
+                    <div class="checkbox-item">
+                        <input type="checkbox" id="skip-archived" checked>
+                        <label for="skip-archived" title="Skip projects already in local catalog">Skip Archived</label>
+                    </div>
                 </div>
                 <div class="setting-group">
                     <label for="filter-name">Include Name (Regex/Text)</label>
