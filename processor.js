@@ -7,6 +7,7 @@ import { appState } from './state.js';
 import { updateStatus, logToUI, ELEMENTS } from './ui.js';
 import { batchManager, zipQueue, generateReadme, generateGitRestoreScript } from './zip_manager.js';
 import { formatBytes } from './utils.js';
+import { WEBSIM_SHIM, localizeHtml, localizeJs, localizeCss } from './localizer.js';
 
 const REVISION_TIMEOUT_MS = 1000 * 120; // 2 Min
 
@@ -223,18 +224,45 @@ export async function processProject(project, username, options) {
                             if (!skipAssets) {
                                 logToUI(uiId, `Rev ${vNum}: Fetching asset list...`);
                                 const assetList = await getAssets(project.id, vNum, signal);
-                                const htmlContent = await getProjectHtml(project.id, vNum, signal);
+                                let htmlContent = await getProjectHtml(project.id, vNum, signal);
                                 
                                 if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
                                 
-                                const assetFiles = await processAssets(assetList, project.id, vNum, signal);
+                                const { files: assetFiles, urlMap } = await processAssets(assetList, project.id, vNum, signal);
                                 Object.assign(files, assetFiles);
                                 
+                                // Localize Content (HTML, JS, CSS)
+                                // We iterate the just-downloaded text files to replace asset URLs
+                                for (const [path, content] of Object.entries(files)) {
+                                    const pathLower = path.toLowerCase();
+                                    const isText = /\.(html|js|css|json)$/.test(pathLower);
+                                    if (isText && content) {
+                                        try {
+                                            let str = new TextDecoder().decode(content);
+                                            let localized = str;
+                                            
+                                            if (pathLower.endsWith('.html')) localized = localizeHtml(str, urlMap);
+                                            else if (pathLower.endsWith('.css')) localized = localizeCss(str, urlMap);
+                                            else if (pathLower.endsWith('.js')) localized = localizeJs(str, urlMap);
+                                            
+                                            // Only re-encode if changed
+                                            if (localized !== str) {
+                                                files[path] = new TextEncoder().encode(localized);
+                                            }
+                                        } catch(e) { /* Ignore decoding errors */ }
+                                    }
+                                }
+
                                 if (htmlContent) {
-                                    files['index.html'] = new TextEncoder().encode(htmlContent);
+                                    const localizedHtml = localizeHtml(htmlContent, urlMap);
+                                    files['index.html'] = new TextEncoder().encode(localizedHtml);
                                 } else if (!files['index.html']) {
                                     files['index.html'] = new TextEncoder().encode(`<!-- Version ${vNum}: HTML Source Missing -->`);
                                 }
+                                
+                                // Add WebSim Shim
+                                files['websim.js'] = new TextEncoder().encode(WEBSIM_SHIM);
+
                             } else if (Object.keys(files).length === 0) {
                                 files['README.txt'] = new TextEncoder().encode(`Assets skipped.`);
                             }

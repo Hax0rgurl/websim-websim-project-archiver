@@ -127,11 +127,12 @@ export async function getAssetContent(projectId, version, path) {
 export async function processAssets(assetList, projectId, version, signal) {
     console.log(`[WebSimAPI] processAssets: Processing ${assetList?.length || 0} items`);
     const files = {};
+    const urlMap = {}; // Map of original URL -> local path
     const encoder = new TextEncoder();
 
     if (!assetList || !Array.isArray(assetList)) {
         console.warn("[WebSimAPI] Invalid assetList provided to processAssets");
-        return files;
+        return { files, urlMap };
     }
 
     const processItem = async (asset) => {
@@ -155,50 +156,43 @@ export async function processAssets(assetList, projectId, version, signal) {
         const isText = /\.(html|js|mjs|jsx|ts|tsx|css|json|txt|md|xml|svg|csv)$/i.test(path);
         
         // 2. Identify URL & Metadata Recovery
-        // Sometimes the asset list is sparse, so we check various keys or fetch detailed metadata
         let url = asset.url || asset.src || asset.uri || asset.download_url;
         
-        // Prefer our new CDN-style URL pattern when WebSim doesn't give us one
-        // Example: https://iur9h4n4su3ibzjwudyq.c.websim.com/success.mp3?v=76&t=1766724292663
         if (!url && !isText && projectId && version) {
             const filename = path.split('/').pop();
             if (filename) {
                 const ts = Date.now();
                 url = `https://${projectId}.c.websim.com/${encodeURIComponent(filename)}?v=${version}&t=${ts}`;
-                console.log(`[WebSimAPI] ${path} -> Synthesized CDN URL: ${url}`);
             }
         }
         
-        // Legacy fallback: try metadata endpoint only if we still failed to get a URL
         if (!url && !isText) {
-             console.log(`[WebSimAPI] ${path} -> Missing URL, fetching metadata (legacy path)...`);
              const meta = await getAssetMetadata(projectId, version, path);
-             if (meta) {
-                 url = meta.url || meta.src || meta.download_url;
-                 if (url) {
-                     console.log(`[WebSimAPI] ${path} -> Recovered URL from metadata: ${url}`);
-                 } else {
-                     console.warn(`[WebSimAPI] ${path} -> Metadata retrieved but no URL found. Keys:`, Object.keys(meta));
-                 }
-             }
+             if (meta) url = meta.url || meta.src || meta.download_url;
+        }
+
+        // Record the URL mapping for localization
+        if (url && typeof url === 'string') {
+            // Strip query params for cleaner matching if needed, but strict matching is safer for replacement
+            urlMap[url] = path;
+            
+            // Also map the base CDN url if it has params we might miss in HTML
+            if (url.includes('?')) {
+                urlMap[url.split('?')[0]] = path;
+            }
         }
 
         const isAbsolute = url && url.startsWith('http');
         
-        // Helper to fetch via API Content
         const tryFetchContent = async () => {
              if (!projectId || !version) return null;
              try {
                  const ab = await getAssetContent(projectId, version, path);
                  if (ab && ab.byteLength > 0) return new Uint8Array(ab);
-             } catch(e) { 
-                 console.warn(`[WebSimAPI] ${path} -> API content fetch error:`, e.message);
-             }
+             } catch(e) {}
              return null;
         };
 
-        // Strategy A: API Content (Text Files)
-        // We prefer API content for text as it's often more up-to-date or cleaner than CDN
         if (isText) {
             const content = await tryFetchContent();
             if (content) {
@@ -207,16 +201,13 @@ export async function processAssets(assetList, projectId, version, signal) {
             }
         }
 
-        // Strategy B: CDN URL (Binary / Absolute)
         if (isAbsolute) {
             try {
-                // Jitter to avoid rate limits
                 await new Promise(r => setTimeout(r, Math.random() * 50));
                 
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 25000); // Increased timeout
+                const timeoutId = setTimeout(() => controller.abort(), 25000); 
                 
-                // Link external signal
                 if (signal) {
                     signal.addEventListener('abort', () => controller.abort());
                     if (signal.aborted) controller.abort();
@@ -229,10 +220,8 @@ export async function processAssets(assetList, projectId, version, signal) {
                 
                 const blob = await res.arrayBuffer();
 
-                // Validate content
                 if (/\.(mp3|wav|ogg|glb|gltf|png|jpg|jpeg|gif)$/i.test(path)) {
                     const contentType = res.headers.get('content-type');
-                    // Sanity check: don't save HTML error pages as MP3s
                     if (contentType && (contentType.includes('text/html') || contentType.includes('application/json'))) {
                          throw new Error(`Invalid content-type: ${contentType}`);
                     }
@@ -245,61 +234,42 @@ export async function processAssets(assetList, projectId, version, signal) {
                     }
                 }
                 
-                console.log(`[WebSimAPI] ${path} -> CDN fetch success (${blob.byteLength} bytes)`);
                 files[path] = new Uint8Array(blob);
                 return;
 
             } catch(e) {
                 console.warn(`[WebSimAPI] ${path} -> CDN load failed: ${e.message}`);
-                // Proceed to fallback
             }
         }
 
-        // Strategy C: API Content Fallback (Binary)
-        // If CDN failed or was missing, try the /content endpoint (note: often fails 400 for binary)
         if (!files[path] && !isText) {
-             console.log(`[WebSimAPI] ${path} -> Attempting API Content Fallback...`);
              const content = await tryFetchContent();
              if (content) {
                  files[path] = content;
-                 console.log(`[WebSimAPI] ${path} -> API Content Fallback Success`);
                  return;
              }
         }
 
-        // 4. Default Fail-safes (Empty Placeholders)
         if (isText) {
-             console.warn(`[WebSimAPI] ${path} -> FAILED ALL STRATEGIES. Creating placeholder.`);
              files[path] = encoder.encode(`// Missing file: ${path}\n// Failed to download from WebSim.`);
         }
 
-        // 4. Default Fail-safes
         if (/\.(mp3|wav|ogg)$/i.test(path)) {
             files[path] = EMPTY_WAV;
         } else if (/\.(png|jpg|jpeg|gif)$/i.test(path)) {
             files[path] = EMPTY_PNG;
         } else if (isText) {
-             // If we failed to get text content, do NOT create an empty file, 
-             // because an empty JS file might break imports. 
-             // Better to let it be missing so the bundler warns or we handle it elsewhere.
-             // BUT, if it's index.html, we might want to handle it.
-             if (path === 'index.html') {
-                 console.error("Critical: Failed to fetch index.html");
-             }
+             if (path === 'index.html') console.error("Critical: Failed to fetch index.html");
         }
       } catch (err) {
           console.error(`[WebSimAPI] Safe catch in processItem for ${asset.path}:`, err);
       }
     };
 
-    // Limit concurrency - Safe limit 5, but we ensure errors are caught inside mapLimit's usage in processAssets
     try {
         await mapLimit(assetList, 5, processItem);
     } catch (e) {
-        // This catch is for the mapLimit itself (e.g. if the chunk timer fails)
         console.error(`[WebSimAPI] Asset processing batch error:`, e);
-        // We do NOT rethrow here, so partial results in 'files' are preserved
-        // But we log it so the user knows assets might be missing
     }
-    return files;
+    return { files, urlMap };
 }

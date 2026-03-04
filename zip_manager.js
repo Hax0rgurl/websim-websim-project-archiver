@@ -117,6 +117,14 @@ export const generateReadme = (title, count) => `# ${title || 'WebSim Project'}
 - **Total Versions:** ${count}
 - **Archived on:** ${new Date().toLocaleString()}
 
+## Local Execution
+To run this project:
+1. You MUST use a local web server (due to ESM imports/CORS).
+   - Python: \`python3 -m http.server\`
+   - Node: \`npx serve\`
+2. Open \`index.html\` through the server (e.g. \`http://localhost:8000\`).
+3. A \`websim.js\` shim has been included to mock basic WebSim APIs (user auth, image gen).
+
 ## How to restore Git History
 This folder contains the raw data needed to reconstruct the git history of your project.
 Run the included \`restore_git.sh\` script in a terminal (Bash/Git Bash).
