@@ -21,7 +21,6 @@ export async function makeRequest(endpoint, options = {}) {
         const response = await fetch(url, {
             ...options,
             signal: controller.signal,
-            credentials: 'include', // Ensure session cookies are sent for private data
             headers: {
                 'Content-Type': 'application/json',
                 ...options.headers
@@ -69,10 +68,7 @@ export async function fetchRaw(endpoint) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
     try {
-        const response = await fetch(`${API_BASE}${endpoint}`, { 
-            signal: controller.signal,
-            credentials: 'include' 
-        });
+        const response = await fetch(`${API_BASE}${endpoint}`, { signal: controller.signal });
         clearTimeout(timeoutId);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return await response.arrayBuffer();

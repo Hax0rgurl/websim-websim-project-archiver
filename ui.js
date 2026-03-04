@@ -6,7 +6,6 @@ export const ELEMENTS = {
     get statDbTotal() { return document.getElementById('stat-db-total'); },
     get statDbArchived() { return document.getElementById('stat-db-archived'); },
     get statDbPending() { return document.getElementById('stat-db-pending'); },
-    get statSkipped() { return document.getElementById('stat-skipped'); },
     get historyStats() { return document.getElementById('history-stats'); },
     get historyList() { return document.getElementById('history-list'); },
     get historyPanel() { return document.getElementById('history-panel'); },

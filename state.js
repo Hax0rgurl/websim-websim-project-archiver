@@ -3,7 +3,6 @@ export const appState = {
     stopRequested: false,
     currentUsername: '',
     processedSessionCount: 0,
-    skippedSessionCount: 0,
     totalProcessedBytes: 0,
     projectSignals: {}, // Map<projectId, { skipRev: Function, skipProj: Function }>
     concurrency: 1

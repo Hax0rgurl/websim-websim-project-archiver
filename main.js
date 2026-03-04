@@ -45,7 +45,6 @@ async function checkUserAuth() {
             cachedCurrentUser = await window.websim.getCurrentUser(); 
         } catch(e) {
             console.warn("Auth check failed:", e);
-            cachedCurrentUser = null;
         }
     }
 
@@ -61,7 +60,6 @@ async function checkUserAuth() {
             };
         }
         document.getElementById('auth-status').style.display = 'block';
-        document.getElementById('auth-status').textContent = `🔒 Authenticated as ${cachedCurrentUser.username}: Private & Unlisted projects included.`;
     } else {
         usernameInput.classList.remove('verified');
         if (meBtn) {
@@ -80,12 +78,9 @@ async function handleMeClick() {
             usernameInput.value = user.username;
             usernameInput.dispatchEvent(new Event('input'));
         } else {
-            alert("Could not detect logged in user. Please verify you are signed into WebSim.");
+            alert("Could not detect logged in user.");
         }
-    } catch(e) { 
-        console.error("Auth Error:", e);
-        alert("Authentication Error: " + e.message);
-    }
+    } catch(e) { console.warn(e); }
 }
 
 const updateDbStats = async () => {
@@ -181,12 +176,10 @@ async function startBackup(isResume = false) {
         }
     } else {
         appState.processedSessionCount = 0;
-        appState.skippedSessionCount = 0;
         appState.totalProcessedBytes = 0;
         RESUME.clear(username);
         ELEMENTS.projectList.innerHTML = '';
         ELEMENTS.statSize.textContent = '0 Bytes';
-        if(ELEMENTS.statSkipped) ELEMENTS.statSkipped.textContent = '0';
     }
     
     await updateDbStats();
@@ -266,8 +259,6 @@ async function startBackup(isResume = false) {
             const isDone = await isProjectArchived(project.id);
             if (skipArchived && isDone) {
                 updateStatus(project.id, 'done', 'Skipped (In DB)');
-                appState.skippedSessionCount++;
-                if(ELEMENTS.statSkipped) ELEMENTS.statSkipped.textContent = appState.skippedSessionCount;
                 continue;
             }
 
