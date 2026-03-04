@@ -116,11 +116,16 @@ export function createProjectElement(project) {
     const el = document.createElement('div');
     el.className = 'project-item';
     el.id = `proj-${safeId}`;
+    el.dataset.id = safeId;
     el.style.flexDirection = 'column';
     el.style.alignItems = 'stretch';
     
+    // Check if already done in DB to visually distinguish? 
+    // Handled by updateStatus later, but initially let's assume pending.
+
     el.innerHTML = `
         <div style="display:flex; align-items:center; gap:1rem;">
+            <input type="checkbox" class="project-select-cb" id="cb-${safeId}" checked>
             <div class="status-icon pending" id="icon-${safeId}">●</div>
             <div class="project-info">
                 <span class="project-name">${safeTitle}</span>

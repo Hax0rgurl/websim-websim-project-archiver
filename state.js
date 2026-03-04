@@ -1,5 +1,6 @@
 export const appState = {
-    isRunning: false,
+    isScanning: false,
+    isDownloading: false,
     stopRequested: false,
     currentUsername: '',
     processedSessionCount: 0,

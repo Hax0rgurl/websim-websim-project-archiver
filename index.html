@@ -27,10 +27,15 @@
                 <input type="text" id="username" placeholder="Enter username (e.g. @user)" autocomplete="off">
                 <button id="me-btn" class="secondary" title="Use Current User">Me</button>
             </div>
-            <button id="start-btn">Start Backup</button>
-            <button id="resume-btn" class="secondary" style="display:none;" title="Resume from last saved position">Resume</button>
+            <button id="scan-btn">Scan Projects</button>
+            <button id="download-btn" disabled>Download Selected</button>
             <button id="stop-btn" class="stop" disabled>Stop</button>
             <div class="separator" style="width:1px; height:24px; background:var(--border); margin:0 0.5rem;"></div>
+            <div id="selection-controls" style="display:none; gap:0.5rem;">
+                <button id="select-all-btn" class="secondary" style="font-size:0.8rem; padding:0.3rem 0.6rem;">All</button>
+                <button id="select-none-btn" class="secondary" style="font-size:0.8rem; padding:0.3rem 0.6rem;">None</button>
+                <div class="separator" style="width:1px; height:24px; background:var(--border); margin:0 0.5rem;"></div>
+            </div>
             <select id="theme-select" title="Theme">
                 <option value="default">Default Theme</option>
                 <option value="midnight">Midnight Theme</option>

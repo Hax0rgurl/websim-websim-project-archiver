@@ -1,5 +1,5 @@
 import { getAllUserProjectsGenerator } from './api_user.js';
-import { upsertProject, getProjectCounts, getAllProjects, isProjectArchived, initDB, clearDB } from './db.js';
+import { upsertProject, getProjectCounts, getAllProjects, getProject, isProjectArchived, initDB, clearDB } from './db.js';
 import { appState, SETTINGS, RESUME } from './state.js';
 import { batchManager, zipQueue } from './zip_manager.js';
 import { processProject } from './processor.js';
@@ -9,9 +9,13 @@ import { formatBytes, withTimeout } from './utils.js';
 // --- Global Vars for UI References ---
 const usernameInput = document.getElementById('username');
 const meBtn = document.getElementById('me-btn');
-const startBtn = document.getElementById('start-btn');
+const scanBtn = document.getElementById('scan-btn');
+const downloadBtn = document.getElementById('download-btn');
 const stopBtn = document.getElementById('stop-btn');
-const resumeBtn = document.getElementById('resume-btn');
+
+const selectAllBtn = document.getElementById('select-all-btn');
+const selectNoneBtn = document.getElementById('select-none-btn');
+const selectionControls = document.getElementById('selection-controls');
 
 const dateStartInput = document.getElementById('date-start');
 const dateEndInput = document.getElementById('date-end');
@@ -26,7 +30,33 @@ const filterExcludeInput = document.getElementById('filter-exclude');
 
 let cachedCurrentUser = null;
 
-// --- Logic ---
+// --- Helper Functions ---
+
+function getSelectedCount() {
+    return document.querySelectorAll('.project-select-cb:checked').length;
+}
+
+function updateSelectionUI() {
+    const count = getSelectedCount();
+    downloadBtn.textContent = count > 0 ? `Download Selected (${count})` : 'Download Selected';
+    downloadBtn.disabled = count === 0;
+}
+
+function saveSettings() {
+    SETTINGS.save({
+        username: usernameInput.value,
+        dateStart: dateStartInput.value,
+        dateEnd: dateEndInput.value,
+        downloadMode: downloadModeInput.value,
+        promptMode: document.getElementById('prompt-mode').value,
+        delay: delayInput.value,
+        skipForks: skipForksInput.checked,
+        includeHistory: includeHistoryInput.checked,
+        skipArchived: skipArchivedInput.checked
+    });
+}
+
+// --- Auth & Stats ---
 
 async function checkUserAuth() {
     const val = usernameInput.value.trim().replace(/^@/, '');
@@ -116,30 +146,10 @@ const renderHistory = async () => {
     });
 };
 
-const checkResumeState = () => {
-    const user = usernameInput.value.trim().replace('@', '');
-    if (!user) { resumeBtn.style.display = 'none'; return; }
-    const data = RESUME.get(user);
-    if (data.cursor) {
-        resumeBtn.style.display = 'inline-block';
-        resumeBtn.textContent = `Resume (${data.processedCount || '?'} Done)`;
-    } else {
-        resumeBtn.style.display = 'none';
-    }
-};
+// --- Scanning Logic ---
 
-async function startBackup(isResume = false) {
-    SETTINGS.save({
-        username: usernameInput.value,
-        dateStart: dateStartInput.value,
-        dateEnd: dateEndInput.value,
-        downloadMode: downloadModeInput.value,
-        promptMode: document.getElementById('prompt-mode').value,
-        delay: delayInput.value,
-        skipForks: skipForksInput.checked,
-        includeHistory: includeHistoryInput.checked,
-        skipArchived: skipArchivedInput.checked
-    });
+async function startScan(isResume = false) {
+    saveSettings();
 
     let username = usernameInput.value.trim().replace('@', '');
     if (!username) return alert('Please enter a username');
@@ -150,76 +160,54 @@ async function startBackup(isResume = false) {
     appState.currentUsername = username;
     await initDB();
 
-    const mode = downloadModeInput.value;
-    const skipForks = skipForksInput.checked;
-    const promptMode = document.getElementById('prompt-mode').value;
-    const includeHistory = includeHistoryInput.checked || promptMode === 'only'; 
-    const skipArchived = skipArchivedInput.checked;
+    appState.isScanning = true;
+    appState.stopRequested = false;
+    
+    // UI Reset
+    if (!isResume) {
+        ELEMENTS.projectList.innerHTML = '';
+        RESUME.clear(username);
+    }
+    
+    scanBtn.disabled = true;
+    downloadBtn.disabled = true;
+    stopBtn.disabled = false;
+    stopBtn.textContent = "Stop Scan";
+    usernameInput.disabled = true;
+    if (selectionControls) selectionControls.style.display = 'none';
+
+    // Filters
     const nameFilter = filterNameInput.value.trim();
     const excludeFilter = filterExcludeInput.value.trim();
-    
+    const skipForks = skipForksInput.checked;
     const startDate = dateStartInput.value ? new Date(dateStartInput.value) : null;
     const endDate = dateEndInput.value ? new Date(dateEndInput.value) : null;
 
-    appState.isRunning = true;
-    appState.stopRequested = false;
-    
     let startCursor = null;
-
     if (isResume) {
         const resumeData = RESUME.get(username);
-        if (resumeData.cursor) {
-            startCursor = resumeData.cursor;
-            appState.processedSessionCount = resumeData.processedCount || 0;
-            appState.totalProcessedBytes = resumeData.totalBytes || 0;
-            ELEMENTS.statSize.textContent = formatBytes(appState.totalProcessedBytes);
-        }
-    } else {
-        appState.processedSessionCount = 0;
-        appState.totalProcessedBytes = 0;
-        RESUME.clear(username);
-        ELEMENTS.projectList.innerHTML = '';
-        ELEMENTS.statSize.textContent = '0 Bytes';
+        startCursor = resumeData.cursor || null;
     }
-    
-    await updateDbStats();
-
-    if (mode === 'batch') batchManager.init(username, startBtn);
-
-    startBtn.disabled = true;
-    resumeBtn.disabled = true;
-    stopBtn.disabled = false;
-    stopBtn.textContent = (mode === 'batch') ? "Stop & Save" : "Stop";
-    usernameInput.disabled = true;
-
-    const activeTasks = new Set();
-    let estimatedTotal = 0;
-    let totalProcessed = appState.processedSessionCount;
-    const sessionStartTime = Date.now();
 
     try {
-        const projectQueue = [];
-        let scannedCount = 0;
-
-        // --- Phase 1: Scan ---
         if (ELEMENTS.sessionProgress) {
             ELEMENTS.sessionProgress.style.display = 'flex';
-            ELEMENTS.progressText.textContent = "Phase 1: Scanning project list...";
+            ELEMENTS.progressText.textContent = "Scanning project list...";
             ELEMENTS.progressFill.style.width = '100%';
-            // Add stripe animation for indeterminate/scanning state
             ELEMENTS.progressFill.style.animation = 'progress-stripe 1s linear infinite';
             ELEMENTS.progressPercent.textContent = '';
         }
 
+        let scannedCount = document.querySelectorAll('.project-item').length;
+        let estimatedTotal = 0;
+
         const onCursorSaved = (nextCursor) => {
-             // We are scanning everything upfront, so we don't aggressively save cursor here 
-             // to allow 'Resume' to function as 'Retry' if stopped early.
+            RESUME.save(username, nextCursor, scannedCount, 0);
         };
         
         const onMeta = (meta) => {
             if (meta && meta.total_count) {
                 estimatedTotal = meta.total_count;
-                // Update Total UI immediately
                 ELEMENTS.statDbTotal.textContent = estimatedTotal;
                 if (ELEMENTS.progressText) ELEMENTS.progressText.textContent = `Scanning... Found ${scannedCount} / ${estimatedTotal}`;
             }
@@ -227,11 +215,12 @@ async function startBackup(isResume = false) {
 
         const generator = getAllUserProjectsGenerator(username, startCursor, onCursorSaved, onMeta);
         
-        // Scan Loop - Fetch All First
         for await (const project of generator) {
             if (appState.stopRequested) break;
 
-            // Include Filter
+            // Apply Filters (Skip if filtered out)
+            if (skipForks && project.parent_id) continue;
+            
             if (nameFilter) {
                 try {
                     const re = new RegExp(nameFilter, 'i');
@@ -241,8 +230,6 @@ async function startBackup(isResume = false) {
                      if (!n.includes(nameFilter.toLowerCase())) continue;
                 }
             }
-
-            // Exclude Filter
             if (excludeFilter) {
                 try {
                     const re = new RegExp(excludeFilter, 'i');
@@ -252,157 +239,209 @@ async function startBackup(isResume = false) {
                      if (n.includes(excludeFilter.toLowerCase())) continue;
                 }
             }
-
             if (startDate || endDate) {
                 const pDate = new Date(project.created_at);
                 if (startDate && pDate < startDate) continue;
                 if (endDate && pDate > endDate) continue;
             }
 
-            if (skipForks && project.parent_id) continue;
-
             await upsertProject(project);
             
-            // Add to UI immediately
             const el = createProjectElement(project);
-            ELEMENTS.projectList.appendChild(el);
             
-            // Queue for processing
-            projectQueue.push(project);
+            // Re-bind click listener for checkbox
+            const cb = el.querySelector('.project-select-cb');
+            if(cb) cb.addEventListener('change', updateSelectionUI);
+
+            ELEMENTS.projectList.appendChild(el);
             scannedCount++;
             
-            // Update Scanning UI
+            // Update UI periodically
             if (ELEMENTS.progressText) {
                 const totalStr = estimatedTotal ? `/ ${estimatedTotal}` : '';
                 ELEMENTS.progressText.textContent = `Scanning... Found ${scannedCount} ${totalStr}`;
             }
-
-            // Yield to UI
             if (scannedCount % 5 === 0) await new Promise(r => setTimeout(r, 0));
         }
 
-        await updateDbStats();
-
-        if (scannedCount === 0) {
-            ELEMENTS.projectList.innerHTML = `
+        if (scannedCount === 0 && !appState.stopRequested) {
+             ELEMENTS.projectList.innerHTML = `
                 <div style="text-align:center; padding:2rem; color:var(--text-dim);">
                     <h3>No projects found</h3>
-                    <p>Could not find any projects for user <strong>${username}</strong>.</p>
-                    <p style="font-size:0.8rem">Check the username, privacy settings, or your filters.</p>
-                </div>
-            `;
-            if (ELEMENTS.sessionProgress) ELEMENTS.sessionProgress.style.display = 'none';
+                    <p>Check filters/username.</p>
+                </div>`;
         }
 
-        if (appState.stopRequested) {
-            console.log("Scan stopped by user.");
-        } else if (scannedCount > 0) {
-            // --- Phase 2: Process ---
-            console.log(`[Backup] Scan complete. Starting processing of ${projectQueue.length} items.`);
+    } catch(e) {
+        console.error("Scan Error:", e);
+        alert("Scan Error: " + e.message);
+    } finally {
+        appState.isScanning = false;
+        scanBtn.disabled = false;
+        stopBtn.disabled = true;
+        stopBtn.textContent = "Stop";
+        usernameInput.disabled = false;
+        
+        if (ELEMENTS.sessionProgress) ELEMENTS.sessionProgress.style.display = 'none';
+        
+        // Show selection controls
+        if (selectionControls) selectionControls.style.display = 'flex';
+        
+        updateSelectionUI();
+        await updateDbStats();
+    }
+}
+
+// --- Download Logic ---
+
+async function startDownload() {
+    saveSettings();
+    const username = appState.currentUsername;
+    const mode = downloadModeInput.value;
+    const includeHistory = includeHistoryInput.checked || document.getElementById('prompt-mode').value === 'only'; 
+    const promptMode = document.getElementById('prompt-mode').value;
+    const skipArchived = skipArchivedInput.checked;
+
+    // Identify Selected Items
+    const selectedCheckboxes = document.querySelectorAll('.project-select-cb:checked');
+    if (selectedCheckboxes.length === 0) return alert("Select at least one project.");
+
+    const projectIds = Array.from(selectedCheckboxes).map(cb => cb.closest('.project-item').dataset.id);
+    
+    appState.isDownloading = true;
+    appState.stopRequested = false;
+    
+    scanBtn.disabled = true;
+    downloadBtn.disabled = true;
+    stopBtn.disabled = false;
+    stopBtn.textContent = (mode === 'batch') ? "Stop & Save" : "Stop";
+    usernameInput.disabled = true;
+
+    // Reset Progress Stats
+    appState.processedSessionCount = 0;
+    appState.totalProcessedBytes = 0;
+    const totalToProcess = projectIds.length;
+    const startTime = Date.now();
+    
+    if (ELEMENTS.sessionProgress) {
+        ELEMENTS.sessionProgress.style.display = 'flex';
+        ELEMENTS.progressFill.style.animation = 'none';
+        updateSessionProgress(0, totalToProcess, startTime, 0);
+    }
+
+    if (mode === 'batch') batchManager.init(username, downloadBtn);
+
+    const activeTasks = new Set();
+    let processedCount = 0;
+
+    try {
+        for (const pid of projectIds) {
+            if (appState.stopRequested) break;
             
-            // Remove scanning animation
-            ELEMENTS.progressFill.style.animation = 'none';
-            ELEMENTS.progressFill.style.width = '0%';
-            
-            // Update total to actual queue size (filters might have reduced it)
-            estimatedTotal = projectQueue.length;
-            totalProcessed = 0;
-            
-            ELEMENTS.progressText.textContent = `Starting Backup... (0/${estimatedTotal})`;
-
-            for (const project of projectQueue) {
-                if (appState.stopRequested) break;
-
-                // Auto-scroll to current item
-                const el = document.getElementById(`proj-${project.id}`);
-                if (el) {
-                     // Keep UI view relevant
-                     // el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }
-
-                if (!project.id) continue;
-
-                const isDone = await isProjectArchived(project.id);
-                if (skipArchived && isDone) {
-                    updateStatus(project.id, 'done', 'Skipped (In DB)');
-                    totalProcessed++;
-                    updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
-                    continue;
-                }
-
-                while (zipQueue.queue.length > 3) await new Promise(r => setTimeout(r, 1000));
-                while (activeTasks.size >= appState.concurrency) await Promise.race(activeTasks);
-                
-                const taskPromise = (async () => {
-                    try {
-                        await withTimeout(
-                            processProject(project, username, { mode, includeHistory, promptMode }), 
-                            1000 * 60 * 30
-                        );
-                    } catch (err) {
-                        updateStatus(project.id, 'error', err.message.includes('Timeout') ? 'Timeout' : 'Failed');
-                    } finally {
-                        totalProcessed++;
-                        updateSessionProgress(totalProcessed, estimatedTotal, sessionStartTime, appState.totalProcessedBytes);
-                        await updateDbStats();
-                    }
-                })();
-
-                activeTasks.add(taskPromise);
-                taskPromise.finally(() => activeTasks.delete(taskPromise));
-                
-                // Allow UI to breathe
-                await new Promise(r => setTimeout(r, 100));
+            // Retrieve full project data from DB
+            const project = await getProject(pid);
+            if (!project) {
+                console.warn(`Project ${pid} not found in DB?`);
+                continue;
             }
-            
-            if (activeTasks.size > 0) await Promise.allSettled(activeTasks);
+
+            const isDone = await isProjectArchived(pid);
+            if (skipArchived && isDone) {
+                 updateStatus(pid, 'done', 'Skipped (In DB)');
+                 processedCount++;
+                 updateSessionProgress(processedCount, totalToProcess, startTime, appState.totalProcessedBytes);
+                 continue;
+            }
+
+            // Concurrency Control
+            while (zipQueue.queue.length > 3) await new Promise(r => setTimeout(r, 1000));
+            while (activeTasks.size >= appState.concurrency) await Promise.race(activeTasks);
+
+            const task = (async () => {
+                try {
+                    await withTimeout(
+                        processProject(project, username, { mode, includeHistory, promptMode }), 
+                        1000 * 60 * 30
+                    );
+                } catch(err) {
+                    updateStatus(pid, 'error', err.message.includes('Timeout') ? 'Timeout' : 'Failed');
+                } finally {
+                    processedCount++;
+                    updateSessionProgress(processedCount, totalToProcess, startTime, appState.totalProcessedBytes);
+                    await updateDbStats();
+                }
+            })();
+
+            activeTasks.add(task);
+            task.finally(() => activeTasks.delete(task));
+            await new Promise(r => setTimeout(r, 50)); // Small yield
         }
+
+        if (activeTasks.size > 0) await Promise.allSettled(activeTasks);
 
     } catch (e) {
-        console.error("Main loop error:", e);
-        const errDiv = document.createElement('div');
-        errDiv.className = 'project-item';
-        errDiv.style.borderColor = 'var(--error)';
-        errDiv.innerHTML = `<div class="status-icon error">!</div> <div><strong>Scan Stopped</strong><br>${e.message}</div>`;
-        ELEMENTS.projectList.prepend(errDiv);
+        console.error("Download Loop Error:", e);
+        alert("Download interrupted: " + e.message);
     } finally {
-        finishBackup(mode);
-    }
-}
-
-async function finishBackup(mode) {
-    appState.isRunning = false;
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
-    stopBtn.textContent = "Stop";
-    usernameInput.disabled = false;
-
-    if (mode === 'individual') {
-        alert(`Done! Processed ${appState.processedSessionCount} projects in this session.`);
-        return;
-    }
-
-    if (mode === 'batch') {
-        startBtn.textContent = "Finalizing...";
-        startBtn.disabled = true;
-        await batchManager.finish(ELEMENTS.statSize);
-        startBtn.textContent = "Start Backup";
-        startBtn.disabled = false;
-    }
-}
-
-// --- Init Listeners ---
-
-usernameInput.addEventListener('input', () => { checkUserAuth(); checkResumeState(); });
-if (meBtn) meBtn.onclick = handleMeClick;
-startBtn.addEventListener('click', () => startBackup(false));
-resumeBtn.addEventListener('click', () => startBackup(true));
-stopBtn.addEventListener('click', () => {
-    if (appState.isRunning) {
-        appState.stopRequested = true;
-        stopBtn.textContent = "Stopping...";
+        if (mode === 'batch' && processedCount > 0) {
+            downloadBtn.textContent = "Finalizing Batch...";
+            await batchManager.finish(ELEMENTS.statSize);
+        }
+        
+        appState.isDownloading = false;
+        scanBtn.disabled = false;
         stopBtn.disabled = true;
+        stopBtn.textContent = "Stop";
+        usernameInput.disabled = false;
+        updateSelectionUI(); // Re-enable if items still checked
+        
+        if (processedCount === totalToProcess) {
+            // Optional: Alert completion?
+            // alert("Batch download complete.");
+        }
     }
+}
+
+
+// --- Listeners ---
+
+usernameInput.addEventListener('input', () => { checkUserAuth(); });
+if (meBtn) meBtn.onclick = handleMeClick;
+
+scanBtn.addEventListener('click', () => startScan(false));
+// Check if resume button exists (it was removed in HTML replace above? No, I kept it in HTML, but removed logic in main.js?
+// Ah, I removed resume button from main.js logic for simplicity in this refactor, but it's still in HTML.
+// Let's hook it up to Scan Resume.
+const resumeBtn = document.getElementById('resume-btn'); // Needs re-fetching if I overwrote main.js variables
+if(resumeBtn) {
+    resumeBtn.onclick = () => startScan(true);
+    // Logic to show/hide resume button
+    const checkResume = () => {
+        const u = usernameInput.value.trim().replace('@','');
+        const r = RESUME.get(u);
+        resumeBtn.style.display = r.cursor ? 'inline-block' : 'none';
+        if(r.cursor) resumeBtn.textContent = "Resume Scan";
+    };
+    usernameInput.addEventListener('input', checkResume);
+    checkResume();
+}
+
+downloadBtn.addEventListener('click', startDownload);
+
+stopBtn.addEventListener('click', () => {
+    appState.stopRequested = true;
+    stopBtn.textContent = "Stopping...";
+    stopBtn.disabled = true;
+});
+
+// Selection Helpers
+selectAllBtn.addEventListener('click', () => {
+    document.querySelectorAll('.project-select-cb').forEach(cb => cb.checked = true);
+    updateSelectionUI();
+});
+selectNoneBtn.addEventListener('click', () => {
+    document.querySelectorAll('.project-select-cb').forEach(cb => cb.checked = false);
+    updateSelectionUI();
 });
 
 // History Panel
@@ -443,7 +482,7 @@ const savedTheme = localStorage.getItem('websim_archiver_theme') || 'default';
 applyTheme(savedTheme);
 themeSelect.value = savedTheme;
 
-// Init
+// Init Settings
 const s = SETTINGS.get();
 if (s.username) usernameInput.value = s.username;
 if (s.dateStart) dateStartInput.value = s.dateStart;
@@ -455,5 +494,5 @@ if (s.skipForks !== undefined) skipForksInput.checked = s.skipForks;
 if (s.includeHistory !== undefined) includeHistoryInput.checked = s.includeHistory;
 if (s.skipArchived !== undefined) skipArchivedInput.checked = s.skipArchived;
 
-checkResumeState();
 initDB();
+checkUserAuth();

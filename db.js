@@ -95,6 +95,12 @@ export async function clearDB() {
      await db.clear('projects');
 }
 
+// Get single project
+export async function getProject(id) {
+    const db = await initDB();
+    return db.get('projects', id);
+}
+
 // Check if project exists and is done
 export async function isProjectArchived(id) {
     const db = await initDB();
