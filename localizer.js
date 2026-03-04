@@ -1,8 +1,65 @@
-export const WEBSIM_SHIM = `
-// WebSim API Shim for Local Execution
+export const WEBSIM_SHIM = \`
+// WebSim API Shim for Local Execution with Custom API Keys
 (function() {
     console.log("[WebSim Shim] Initializing local environment...");
     
+    // --- UI Helpers for Settings ---
+    function showSettingsModal() {
+        if(document.getElementById('websim-settings-modal')) return;
+        
+        const modal = document.createElement('div');
+        modal.id = 'websim-settings-modal';
+        Object.assign(modal.style, {
+            position: 'fixed', top: '0', left: '0', right: '0', bottom: '0',
+            backgroundColor: 'rgba(0,0,0,0.8)', zIndex: '99999',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontFamily: 'sans-serif'
+        });
+        
+        const content = document.createElement('div');
+        Object.assign(content.style, {
+            backgroundColor: '#1e293b', color: '#f8fafc', padding: '2rem',
+            borderRadius: '8px', maxWidth: '400px', width: '90%',
+            boxShadow: '0 4px 6px rgba(0,0,0,0.3)'
+        });
+        
+        content.innerHTML = \`
+            <h2 style="margin-top:0;">WebSim Local Settings</h2>
+            <p style="font-size:0.9rem; color:#94a3b8; margin-bottom:1rem;">
+                This project uses AI features. To enable them locally, please provide your own API keys. 
+                Keys are stored in your browser's LocalStorage.
+            </p>
+            <div style="margin-bottom:1rem;">
+                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">OpenAI API Key</label>
+                <input type="password" id="ws-openai-key" style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white;">
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
+                <button id="ws-close-btn" style="padding:0.5rem 1rem; border:none; background:transparent; color:#94a3b8; cursor:pointer;">Close</button>
+                <button id="ws-save-btn" style="padding:0.5rem 1rem; border:none; background:#3b82f6; color:white; border-radius:4px; cursor:pointer;">Save & Reload</button>
+            </div>
+        \`;
+        
+        modal.appendChild(content);
+        document.body.appendChild(modal);
+        
+        const savedKey = localStorage.getItem('websim_openai_key') || '';
+        document.getElementById('ws-openai-key').value = savedKey;
+        
+        document.getElementById('ws-close-btn').onclick = () => modal.remove();
+        document.getElementById('ws-save-btn').onclick = () => {
+            const key = document.getElementById('ws-openai-key').value.trim();
+            if(key) localStorage.setItem('websim_openai_key', key);
+            else localStorage.removeItem('websim_openai_key');
+            location.reload();
+        };
+    }
+
+    // --- Configuration ---
+    const CONFIG = {
+        get openaiKey() { return localStorage.getItem('websim_openai_key'); }
+    };
+
+    // --- Mocks ---
     const LOCAL_USER = {
         id: "local-user-" + Math.random().toString(36).substr(2, 9),
         username: "LocalUser",
@@ -63,7 +120,7 @@ export const WEBSIM_SHIM = `
         },
         imageGen: async (opts) => {
             console.log("[WebSim Shim] ImageGen mock:", opts);
-            return { url: "https://via.placeholder.com/512?text=AI+Image+Gen" };
+            return { url: "https://via.placeholder.com/1024x1024?text=AI+Image+Generation+Placeholder" };
         },
         textToSpeech: async (opts) => {
              console.log("[WebSim Shim] TTS mock:", opts);
@@ -71,12 +128,55 @@ export const WEBSIM_SHIM = `
         },
         chat: {
             completions: {
-                create: async () => ({ content: "AI Chat is not available in local export." })
+                create: async (params) => {
+                    if (!CONFIG.openaiKey) {
+                        showSettingsModal();
+                        throw new Error("Missing API Key. Please configure it in the settings.");
+                    }
+
+                    console.log("[WebSim Shim] Calling OpenAI...", params);
+                    try {
+                        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': \`Bearer \${CONFIG.openaiKey}\`
+                            },
+                            body: JSON.stringify({
+                                model: "gpt-4o-mini", // Force a cheaper model for safety/speed
+                                messages: params.messages,
+                                temperature: params.temperature || 0.7,
+                                max_tokens: params.max_tokens,
+                                response_format: params.json ? { type: "json_object" } : undefined
+                            })
+                        });
+
+                        if (!res.ok) {
+                            const err = await res.text();
+                            throw new Error(\`OpenAI API Error: \${res.status} \${err}\`);
+                        }
+
+                        const data = await res.json();
+                        const choice = data.choices[0];
+                        
+                        return {
+                            id: data.id,
+                            created: data.created,
+                            content: choice.message.content,
+                            role: choice.message.role,
+                            choices: data.choices
+                        };
+                    } catch (e) {
+                        console.error("[WebSim Shim] Chat Error:", e);
+                        alert("AI Chat Error: " + e.message);
+                        throw e;
+                    }
+                }
             }
         }
     };
 })();
-`;
+\`
 
 export function localizeHtml(html, assetMap) {
     if (!html) return html;

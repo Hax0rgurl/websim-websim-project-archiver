@@ -54,6 +54,15 @@ export async function getProjectHtml(projectId, version, signal) {
                 }
                 if (rev.content.html) return rev.content.html;
             }
+            // 1.1 Check files map in metadata (common in newer API responses)
+            if (rev.files && typeof rev.files === 'object') {
+                // Sometimes it's files.index.html or files['index.html']
+                const f = rev.files['index.html'] || rev.files['index'];
+                if (f) {
+                     if (typeof f === 'string') return f;
+                     if (f.content) return f.content;
+                }
+            }
             // Extra fallback fields for various API versions
             if (rev.source) return rev.source;
             if (rev.code) return rev.code;

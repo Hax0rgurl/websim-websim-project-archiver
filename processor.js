@@ -222,16 +222,26 @@ export async function processProject(project, username, options) {
                             }
 
                             if (!skipAssets) {
-                                logToUI(uiId, `Rev ${vNum}: Fetching asset list...`);
-                                const assetList = await getAssets(project.id, vNum, signal);
+                                logToUI(uiId, `Rev ${vNum}: Fetching data...`);
+                                
+                                // 1. Fetch HTML First (so we can scrape it)
                                 let htmlContent = await getProjectHtml(project.id, vNum, signal);
                                 
-                                if (assetList.length > 0) logToUI(uiId, `Rev ${vNum}: Downloading ${assetList.length} assets...`);
+                                // 2. Fetch Listed Assets
+                                const assetList = await getAssets(project.id, vNum, signal);
                                 
-                                const { files: assetFiles, urlMap } = await processAssets(assetList, project.id, vNum, signal);
+                                // 3. Process Assets (Download + Scrape from HTML)
+                                // We pass htmlContent in an array for scanning
+                                const scanTargets = [htmlContent].filter(Boolean);
+                                
+                                if (assetList.length > 0 || scanTargets.length > 0) {
+                                    logToUI(uiId, `Rev ${vNum}: Processing assets (List: ${assetList.length})...`);
+                                }
+                                
+                                const { files: assetFiles, urlMap } = await processAssets(assetList, project.id, vNum, signal, scanTargets);
                                 Object.assign(files, assetFiles);
                                 
-                                // Localize Content (HTML, JS, CSS)
+                                // 4. Localize Content (HTML, JS, CSS)
                                 // We iterate the just-downloaded text files to replace asset URLs
                                 for (const [path, content] of Object.entries(files)) {
                                     const pathLower = path.toLowerCase();
@@ -241,11 +251,17 @@ export async function processProject(project, username, options) {
                                             let str = new TextDecoder().decode(content);
                                             let localized = str;
                                             
+                                            // Recurse: Scan JS/CSS files for assets too? 
+                                            // For now, processAssets only scanned HTML passed explicitly. 
+                                            // Ideally we should have multi-pass scraping, but that's complex.
+                                            // The initial processAssets call scanned the HTML. 
+                                            // If JS/CSS has assets, they might be missed if not in assetList.
+                                            // FUTURE: Add multi-pass. For now, rely on standard assetList + HTML scrape.
+                                            
                                             if (pathLower.endsWith('.html')) localized = localizeHtml(str, urlMap);
                                             else if (pathLower.endsWith('.css')) localized = localizeCss(str, urlMap);
                                             else if (pathLower.endsWith('.js')) localized = localizeJs(str, urlMap);
                                             
-                                            // Only re-encode if changed
                                             if (localized !== str) {
                                                 files[path] = new TextEncoder().encode(localized);
                                             }
@@ -277,7 +293,18 @@ export async function processProject(project, username, options) {
                             }
 
                             if (Object.keys(files).length === 0) throw new Error("No files recovered.");
+                            
+                            // Write to revision folder
                             await writer.add(targetPath, files);
+                            
+                            // ROOT EXPORT: If this is the latest version, write to root as well
+                            // If isLatestOnly is true, targetPath is already root (projectFolderName).
+                            // If !isLatestOnly, targetPath is .../revisions/X. We want to duplicate to .../
+                            if (!isLatestOnly && (i === revisions.length - 1)) {
+                                console.log(`[Processor] Copying Revision ${vNum} to Project Root...`);
+                                await writer.add(`${projectFolderName}`, files);
+                            }
+
                             return { ok: true };
                         } catch (e) {
                             if (signal.aborted || e.name === 'AbortError') return { ok: false, error: new Error('Aborted') };
