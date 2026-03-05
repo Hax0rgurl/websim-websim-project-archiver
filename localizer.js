@@ -182,11 +182,7 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
     if (!html) return html;
     let output = html;
     
-    // 1. Inject Shim
-    // Try to inject before the first module script or in head
-    const shimTag = '<script src="./websim.js"></script>';
-    
-    // Inject Import Map if missing
+    // 1. Inject Import Map FIRST (at top of <head>, before any module scripts)
     if (!output.includes('<script type="importmap">')) {
         const defaultMap = `
     <script type="importmap">
@@ -201,14 +197,25 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
         }
     }
     </script>`;
-        if (output.includes('<head>')) {
+        
+        // Inject after <title> if present, otherwise immediately after <head>
+        if (output.includes('</title>')) {
+            output = output.replace('</title>', `</title>${defaultMap}`);
+        } else if (output.includes('<head>')) {
             output = output.replace('<head>', `<head>${defaultMap}`);
         } else {
              output = defaultMap + '\n' + output;
         }
     }
-
-    if (output.includes('<head>')) {
+    
+    // 2. Inject websim.js Shim LAST (at bottom of <head>, after importmap)
+    const shimTag = '<script src="./websim.js"></script>';
+    
+    if (output.includes('</head>')) {
+        // Inject before closing </head> tag to ensure it comes after importmap
+        output = output.replace('</head>', `    ${shimTag}\n</head>`);
+    } else if (output.includes('<head>')) {
+        // Fallback if no closing </head> found
         output = output.replace('<head>', `<head>\n    ${shimTag}`);
     } else if (output.includes('<!DOCTYPE html>')) {
         output = output.replace('<!DOCTYPE html>', `<!DOCTYPE html>\n${shimTag}`);
