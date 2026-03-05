@@ -231,9 +231,39 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
         return `${attr}="./${path}"`;
     });
 
-    // 4. Update Scripts with compiled extensions (JSX -> JS)
+    // 4. Remove Babel CDN if present (since we compile locally now)
+    output = output.replace(/<script\s+[^>]*src=["'][^"']*babel(?:\.min)?\.js[^"']*["'][^>]*>\s*<\/script>/gi, '');
+
+    // 5. Fix Script Tags (JSX -> JS, remove text/babel, ensure type=module)
+    // First, rename extensions in src attributes for .jsx/.tsx
     output = output.replace(/(src=["'])([^"']+\.[jt]sx)(["'])/gi, (match, prefix, url, suffix) => {
         return prefix + url.replace(/\.[jt]sx$/i, '.js') + suffix;
+    });
+
+    // Then, clean up attributes on script tags
+    output = output.replace(/<script\s+([^>]+)>/gi, (match, attrs) => {
+        let newAttrs = attrs;
+        let modified = false;
+
+        // Change type="text/babel" to type="module"
+        if (newAttrs.match(/type=["']text\/babel["']/i)) {
+            newAttrs = newAttrs.replace(/type=["']text\/babel["']/i, 'type="module"');
+            modified = true;
+        }
+        
+        // Remove data-type="module"
+        if (newAttrs.match(/data-type=["']module["']/i)) {
+            newAttrs = newAttrs.replace(/\s*data-type=["']module["']/i, '');
+            modified = true;
+        }
+
+        // If it's a JS file and lacks type attribute, force module (assuming it was likely ESM/JSX)
+        if (newAttrs.match(/src=["'][^"']+\.js["']/i) && !newAttrs.match(/type=["']/i)) {
+             newAttrs = 'type="module" ' + newAttrs;
+             modified = true;
+        }
+
+        return modified ? `<script ${newAttrs.trim()}>` : match;
     });
 
     return output;
