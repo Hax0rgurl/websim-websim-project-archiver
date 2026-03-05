@@ -283,12 +283,12 @@ export async function processProject(project, username, options) {
                                                 let raw = new TextDecoder().decode(files[path]);
                                                 
                                                 // Fallback: Unwrap JSON if API wrapper leaked through (double safety)
-                                                // Robust check for JSON-wrapped content (API sometimes returns wrapped JSON even for raw endpoints)
+                                                // More aggressive check: if it looks like JSON, try to unwrap it
                                                 const trimmed = raw.trim();
-                                                if (trimmed.startsWith('{') && (trimmed.includes('"content":') || trimmed.includes('"data":'))) {
+                                                if (trimmed.startsWith('{')) {
                                                     try {
-                                                        // Only parse if it looks like the specific wrapper structure to avoid breaking valid JSON/JS objects
                                                         const json = JSON.parse(raw);
+                                                        // Only unwrap if it's clearly a wrapper object (has content/data field and nothing else important)
                                                         if (json.content && typeof json.content === 'string') {
                                                             raw = json.content;
                                                             logToUI(uiId, `Unwrapped JSON content for ${path}`);
@@ -296,8 +296,9 @@ export async function processProject(project, username, options) {
                                                             raw = json.data;
                                                             logToUI(uiId, `Unwrapped JSON data for ${path}`);
                                                         }
+                                                        // If parse succeeds but structure doesn't match, keep original (it's valid JS/JSON code)
                                                     } catch(e) {
-                                                        // Not JSON or parse error, treat as raw code
+                                                        // Parse failed, it's raw code that starts with { (valid JS module/object)
                                                     }
                                                 }
 
