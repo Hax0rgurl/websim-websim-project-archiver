@@ -178,15 +178,15 @@ export const WEBSIM_SHIM = `
 })();
 `;
 
-export function localizeHtml(html, assetMap) {
+export function localizeHtml(html, assetMap, renameMap = {}) {
     if (!html) return html;
+    let output = html;
     
     // 1. Inject Shim
     // Try to inject before the first module script or in head
-    let output = html;
     const shimTag = '<script src="./websim.js"></script>';
     
-    // Inject Import Map if missing (Fix for blank pages on bare imports)
+    // Inject Import Map if missing
     if (!output.includes('<script type="importmap">')) {
         const defaultMap = `
     <script type="importmap">
@@ -217,64 +217,24 @@ export function localizeHtml(html, assetMap) {
     }
 
     // 2. Replace Assets
-    // assetMap is { "https://original.url/foo.png": "assets/foo.png" }
-    // Sort by length desc to avoid partial replacements
     const urls = Object.keys(assetMap).sort((a, b) => b.length - a.length);
-    
     for (const url of urls) {
         if (!url) continue;
         const localPath = assetMap[url];
-        // Global replace of the URL
-        // Escape regex special chars in url
         const escapedUrl = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const re = new RegExp(escapedUrl, 'g');
         output = output.replace(re, localPath);
     }
 
-    // 3. Fix Root-Relative Paths (e.g., src="/script.js" -> src="./script.js")
+    // 3. Fix Root-Relative Paths
     output = output.replace(/(src|href)=["']\/([^/'"][^"']*)["']/gi, (match, attr, path) => {
         return `${attr}="./${path}"`;
     });
 
-    // 4. JSX/React Auto-Fix
-    // Detect if this project uses React or JSX
-    // We check for:
-    // - "react" in the import map (which is in the text by now)
-    // - .jsx extension in src attributes
-    // - "react" import in content
-    const hasReact = /["']react["']|["']react-dom["']/.test(output) || /\.jsx["']/.test(output);
-
-    if (hasReact) {
-        console.log("[Localizer] Detected React/JSX project. Injecting Babel.");
-        
-        // Inject Babel Standalone
-        const babelScript = '<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>';
-        if (output.includes('<head>')) {
-            output = output.replace('<head>', `<head>\n    ${babelScript}`);
-        } else {
-            output = babelScript + '\n' + output;
-        }
-
-        // Rewrite <script type="module"> to use Babel
-        // We target both standard modules and explicitly .jsx files
-        // Babel needs 'type="text/babel"' and 'data-type="module"' to handle imports correctly
-        
-        output = output.replace(
-            /<script\s+([^>]*?)\s*type=["']module["']\s*([^>]*?)>/gi, 
-            (match, before, after) => {
-                return `<script ${before} type="text/babel" data-type="module" ${after}>`;
-            }
-        );
-
-        // Also catch any scripts that might have .jsx extension but missed the type="module" check
-        output = output.replace(
-            /<script\s+([^>]*?)\s*src=["']([^"']+\.jsx)["']\s*([^>]*?)>/gi,
-            (match, before, src, after) => {
-                if (match.includes('text/babel')) return match;
-                return `<script ${before} src="${src}" type="text/babel" data-type="module" ${after}>`;
-            }
-        );
-    }
+    // 4. Update Scripts with compiled extensions (JSX -> JS)
+    output = output.replace(/(src=["'])([^"']+\.[jt]sx)(["'])/gi, (match, prefix, url, suffix) => {
+        return prefix + url.replace(/\.[jt]sx$/i, '.js') + suffix;
+    });
 
     return output;
 }
@@ -293,7 +253,26 @@ export function localizeCss(css, assetMap) {
     return output;
 }
 
-export function localizeJs(js, assetMap) {
-    // Same as CSS/HTML really, just text replacement
-    return localizeCss(js, assetMap);
+export function localizeJs(js, assetMap, renameMap = {}) {
+    let output = localizeCss(js, assetMap); // Base asset URL replacement
+    
+    // Rewrite imports to point to compiled JS files (e.g. import ... from "./App.jsx" -> "./App.js")
+    // Static imports/exports
+    output = output.replace(/(?:from|import)\s+(['"])([^'"]+)\1/g, (match, quote, url) => {
+        // Only touch if it looks like a local file import with extension
+        if ((url.startsWith('.') || url.startsWith('/')) && /\.[jt]sx$/i.test(url)) {
+             return match.replace(url, url.replace(/\.[jt]sx$/i, '.js'));
+        }
+        return match;
+    });
+    
+    // Dynamic imports
+    output = output.replace(/import\((['"])([^'"]+)\1\)/g, (match, quote, url) => {
+        if (/\.[jt]sx$/i.test(url)) {
+             return match.replace(url, url.replace(/\.[jt]sx$/i, '.js'));
+        }
+        return match;
+    });
+
+    return output;
 }

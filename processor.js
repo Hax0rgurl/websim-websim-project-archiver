@@ -272,8 +272,41 @@ export async function processProject(project, username, options) {
                                 const { files: assetFiles, urlMap } = await processAssets(assetList, project.id, vNum, signal, scanTargets);
                                 Object.assign(files, assetFiles);
                                 
-                                // 4. Localize Content (HTML, JS, CSS)
-                                // We iterate the just-downloaded text files to replace asset URLs
+                                // 4. Pre-process: Compile JSX/TSX to JS
+                                const renameMap = {}; 
+                                if (window.Babel) {
+                                    const filePaths = Object.keys(files);
+                                    for (const path of filePaths) {
+                                        if (/\.[jt]sx$/i.test(path)) {
+                                            try {
+                                                logToUI(uiId, `Compiling ${path}...`);
+                                                const raw = new TextDecoder().decode(files[path]);
+                                                // Transform JSX -> JS
+                                                // We use 'react' preset to strip JSX/Typescript. 
+                                                // We do NOT use 'env' to ensure we keep native ES Modules (import/export).
+                                                const compiled = window.Babel.transform(raw, {
+                                                    presets: ['react'], 
+                                                    filename: path,
+                                                    sourceMaps: false
+                                                }).code;
+                                                
+                                                const newPath = path.replace(/\.[jt]sx$/i, '.js');
+                                                files[newPath] = new TextEncoder().encode(compiled);
+                                                renameMap[path] = newPath;
+                                                
+                                                // Delete original JSX file
+                                                if (newPath !== path) delete files[path];
+                                                
+                                            } catch (err) {
+                                                console.warn(`[Processor] Babel failed for ${path}:`, err);
+                                                logToUI(uiId, `Babel Error ${path}: ${err.message}`, 'error');
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 5. Localize Content (HTML, JS, CSS)
+                                // We iterate the text files to replace asset URLs & fix imports
                                 for (const [path, content] of Object.entries(files)) {
                                     const pathLower = path.toLowerCase();
                                     const isText = /\.(html|js|css|json)$/.test(pathLower);
@@ -282,16 +315,9 @@ export async function processProject(project, username, options) {
                                             let str = new TextDecoder().decode(content);
                                             let localized = str;
                                             
-                                            // Recurse: Scan JS/CSS files for assets too? 
-                                            // For now, processAssets only scanned HTML passed explicitly. 
-                                            // Ideally we should have multi-pass scraping, but that's complex.
-                                            // The initial processAssets call scanned the HTML. 
-                                            // If JS/CSS has assets, they might be missed if not in assetList.
-                                            // FUTURE: Add multi-pass. For now, rely on standard assetList + HTML scrape.
-                                            
-                                            if (pathLower.endsWith('.html')) localized = localizeHtml(str, urlMap);
+                                            if (pathLower.endsWith('.html')) localized = localizeHtml(str, urlMap, renameMap);
                                             else if (pathLower.endsWith('.css')) localized = localizeCss(str, urlMap);
-                                            else if (pathLower.endsWith('.js')) localized = localizeJs(str, urlMap);
+                                            else if (pathLower.endsWith('.js')) localized = localizeJs(str, urlMap, renameMap);
                                             
                                             if (localized !== str) {
                                                 files[path] = new TextEncoder().encode(localized);
@@ -301,7 +327,7 @@ export async function processProject(project, username, options) {
                                 }
 
                                 if (htmlContent) {
-                                    const localizedHtml = localizeHtml(htmlContent, urlMap);
+                                    const localizedHtml = localizeHtml(htmlContent, urlMap, renameMap);
                                     files['index.html'] = new TextEncoder().encode(localizedHtml);
                                 } else if (!files['index.html']) {
                                     // Fallback: Check if we have a main script and create a skeleton
