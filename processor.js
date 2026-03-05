@@ -301,24 +301,17 @@ export async function processProject(project, username, options) {
                                                     }
                                                 }
 
-                                                // Determine presets based on extension
-                                                // Use explicit configuration to ensure standalone Babel handles JSX correctly without ambiguity
-                                                const presets = [
-                                                    ['env', { modules: false, targets: { esmodules: true } }],
-                                                    ['react', { runtime: 'automatic' }]
-                                                ];
-                                                
+                                                // Transform JSX -> JS
+                                                // Use simple preset names for Babel standalone compatibility
+                                                const presets = ['react'];
                                                 if (/\.tsx$/i.test(path)) {
                                                     presets.push('typescript');
                                                 }
 
-                                                // Transform JSX -> JS
                                                 const compiled = window.Babel.transform(raw, {
                                                     presets: presets,
                                                     filename: path,
-                                                    sourceType: 'module',
-                                                    comments: false,
-                                                    minified: false
+                                                    sourceType: 'module'
                                                 }).code;
                                                 
                                                 const newPath = path.replace(/\.[jt]sx$/i, '.js');
