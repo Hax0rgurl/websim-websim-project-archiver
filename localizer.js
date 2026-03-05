@@ -236,6 +236,46 @@ export function localizeHtml(html, assetMap) {
         return `${attr}="./${path}"`;
     });
 
+    // 4. JSX/React Auto-Fix
+    // Detect if this project uses React or JSX
+    // We check for:
+    // - "react" in the import map (which is in the text by now)
+    // - .jsx extension in src attributes
+    // - "react" import in content
+    const hasReact = /["']react["']|["']react-dom["']/.test(output) || /\.jsx["']/.test(output);
+
+    if (hasReact) {
+        console.log("[Localizer] Detected React/JSX project. Injecting Babel.");
+        
+        // Inject Babel Standalone
+        const babelScript = '<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>';
+        if (output.includes('<head>')) {
+            output = output.replace('<head>', `<head>\n    ${babelScript}`);
+        } else {
+            output = babelScript + '\n' + output;
+        }
+
+        // Rewrite <script type="module"> to use Babel
+        // We target both standard modules and explicitly .jsx files
+        // Babel needs 'type="text/babel"' and 'data-type="module"' to handle imports correctly
+        
+        output = output.replace(
+            /<script\s+([^>]*?)\s*type=["']module["']\s*([^>]*?)>/gi, 
+            (match, before, after) => {
+                return `<script ${before} type="text/babel" data-type="module" ${after}>`;
+            }
+        );
+
+        // Also catch any scripts that might have .jsx extension but missed the type="module" check
+        output = output.replace(
+            /<script\s+([^>]*?)\s*src=["']([^"']+\.jsx)["']\s*([^>]*?)>/gi,
+            (match, before, src, after) => {
+                if (match.includes('text/babel')) return match;
+                return `<script ${before} src="${src}" type="text/babel" data-type="module" ${after}>`;
+            }
+        );
+    }
+
     return output;
 }
 
