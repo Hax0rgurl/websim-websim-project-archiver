@@ -1,6 +1,28 @@
 export const WEBSIM_SHIM = `
 // WebSim API Shim for Local Execution with Custom API Keys
 (function() {
+    // ⚠️ BLOCK FILE PROTOCOL (CORS Security)
+    if (window.location.protocol === 'file:') {
+        const msg = \`
+            <div style="font-family:sans-serif; color:white; background:#0f172a; position:fixed; inset:0; z-index:99999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:2rem; text-align:center;">
+                <h1 style="color:#ef4444; font-size:2rem; margin-bottom:1rem;">⚠️ Local Execution Error</h1>
+                <p style="max-width:600px; line-height:1.5; color:#cbd5e1; margin-bottom:2rem;">
+                    Browsers block modern JavaScript modules from running directly via the file system (<code>file://</code>).
+                    <br><br>
+                    You <strong>MUST</strong> use a local web server to run this project.
+                </p>
+                <div style="background:#1e293b; padding:1.5rem; border-radius:8px; text-align:left; border:1px solid #334155;">
+                    <code style="display:block; color:#38bdf8; margin-bottom:0.5rem;">python3 -m http.server</code>
+                    <code style="display:block; color:#38bdf8;">npx serve</code>
+                </div>
+                <p style="margin-top:2rem; color:#64748b;">Then open <a href="http://localhost:8000" style="color:#38bdf8;">http://localhost:8000</a></p>
+            </div>
+        \`;
+        // Nuke the page
+        document.documentElement.innerHTML = msg;
+        throw new Error("Execution stopped: file:// protocol detected. Please use a local server.");
+    }
+
     console.log("[WebSim Shim] Initializing local environment...");
     
     // --- UI Helpers for Settings ---
@@ -110,7 +132,10 @@ export const WEBSIM_SHIM = `
         }
         query(sql, params) {
             console.log("[WebsimSocket] Mock query:", sql, params);
-            return this.collection("mock_query");
+            const col = this.collection("mock_query");
+            // Allow await room.query(...) to return the list directly, while keeping collection methods
+            col.then = (resolve) => resolve(col.getList());
+            return col;
         }
     }
     window.WebsimSocket = WebsimSocket;
