@@ -283,35 +283,58 @@ export async function processProject(project, username, options) {
                                                 let raw = new TextDecoder().decode(files[path]);
                                                 
                                                 // Fallback: Unwrap JSON if API wrapper leaked through (double safety)
-                                                // This handles cases where file size exceeds api_assets limit or detection fails
-                                                if (raw.trim().startsWith('{"content":')) {
+                                                // Robust check for JSON-wrapped content (API sometimes returns wrapped JSON even for raw endpoints)
+                                                const trimmed = raw.trim();
+                                                if (trimmed.startsWith('{') && (trimmed.includes('"content":') || trimmed.includes('"data":'))) {
                                                     try {
+                                                        // Only parse if it looks like the specific wrapper structure to avoid breaking valid JSON/JS objects
                                                         const json = JSON.parse(raw);
-                                                        if (typeof json.content === 'string') raw = json.content;
+                                                        if (json.content && typeof json.content === 'string') {
+                                                            raw = json.content;
+                                                            logToUI(uiId, `Unwrapped JSON content for ${path}`);
+                                                        } else if (json.data && typeof json.data === 'string') {
+                                                            raw = json.data;
+                                                            logToUI(uiId, `Unwrapped JSON data for ${path}`);
+                                                        }
                                                     } catch(e) {
-                                                        // Failed to unwrap, Babel will likely fail next, but we tried.
+                                                        // Not JSON or parse error, treat as raw code
                                                     }
                                                 }
 
+                                                // Determine presets based on extension
+                                                // Use explicit configuration to ensure standalone Babel handles JSX correctly without ambiguity
+                                                const presets = [
+                                                    ['env', { modules: false, targets: { esmodules: true } }],
+                                                    ['react', { runtime: 'automatic' }]
+                                                ];
+                                                
+                                                if (/\.tsx$/i.test(path)) {
+                                                    presets.push('typescript');
+                                                }
+
                                                 // Transform JSX -> JS
-                                                // We use 'react' preset to strip JSX/Typescript. 
-                                                // We do NOT use 'env' to ensure we keep native ES Modules (import/export).
                                                 const compiled = window.Babel.transform(raw, {
-                                                    presets: ['react'], 
+                                                    presets: presets,
                                                     filename: path,
-                                                    sourceMaps: false
+                                                    sourceType: 'module',
+                                                    comments: false,
+                                                    minified: false
                                                 }).code;
                                                 
                                                 const newPath = path.replace(/\.[jt]sx$/i, '.js');
                                                 files[newPath] = new TextEncoder().encode(compiled);
                                                 renameMap[path] = newPath;
                                                 
+                                                logToUI(uiId, `✓ Compiled ${path} -> ${newPath}`);
+
                                                 // Delete original JSX file
                                                 if (newPath !== path) delete files[path];
                                                 
                                             } catch (err) {
                                                 console.warn(`[Processor] Babel failed for ${path}:`, err);
                                                 logToUI(uiId, `Babel Error ${path}: ${err.message}`, 'error');
+                                                // We deliberately DO NOT delete the original file on error
+                                                // so the user at least gets the source code in the zip.
                                             }
                                         }
                                     }

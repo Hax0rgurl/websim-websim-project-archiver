@@ -231,39 +231,40 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
         return `${attr}="./${path}"`;
     });
 
-    // 4. Remove Babel CDN if present (since we compile locally now)
+    // 4. Remove Babel CDN if present
     output = output.replace(/<script\s+[^>]*src=["'][^"']*babel(?:\.min)?\.js[^"']*["'][^>]*>\s*<\/script>/gi, '');
 
     // 5. Fix Script Tags (JSX -> JS, remove text/babel, ensure type=module)
-    // First, rename extensions in src attributes for .jsx/.tsx
-    output = output.replace(/(src=["'])([^"']+\.[jt]sx)(["'])/gi, (match, prefix, url, suffix) => {
+    
+    // A. Rename extensions in script src attributes specifically
+    output = output.replace(/(<script[^>]+src=["'])([^"']+\.[jt]sx)(["'])/gi, (match, prefix, url, suffix) => {
         return prefix + url.replace(/\.[jt]sx$/i, '.js') + suffix;
     });
 
-    // Then, clean up attributes on script tags
-    output = output.replace(/<script\s+([^>]+)>/gi, (match, attrs) => {
+    // B. Clean up <script> tags
+    output = output.replace(/<script(\s+[^>]*?)>/gi, (match, attrs) => {
         let newAttrs = attrs;
-        let modified = false;
-
-        // Change type="text/babel" to type="module"
-        if (newAttrs.match(/type=["']text\/babel["']/i)) {
-            newAttrs = newAttrs.replace(/type=["']text\/babel["']/i, 'type="module"');
-            modified = true;
-        }
         
+        // Remove text/babel
+        newAttrs = newAttrs.replace(/\s*type=["']text\/babel["']/gi, '');
         // Remove data-type="module"
-        if (newAttrs.match(/data-type=["']module["']/i)) {
-            newAttrs = newAttrs.replace(/\s*data-type=["']module["']/i, '');
-            modified = true;
+        newAttrs = newAttrs.replace(/\s*data-type=["']module["']/gi, '');
+        
+        // Remove text/javascript (standardize to module or nothing)
+        newAttrs = newAttrs.replace(/\s*type=["']text\/javascript["']/gi, '');
+
+        // Ensure type="module" for any script that was likely JSX/ESM
+        // If it has a src, we default to module to support import/export
+        if (/src=["']/i.test(newAttrs)) {
+             if (!/type=["']/i.test(newAttrs)) {
+                 newAttrs = ' type="module"' + newAttrs;
+             }
         }
 
-        // If it's a JS file and lacks type attribute, force module (assuming it was likely ESM/JSX)
-        if (newAttrs.match(/src=["'][^"']+\.js["']/i) && !newAttrs.match(/type=["']/i)) {
-             newAttrs = 'type="module" ' + newAttrs;
-             modified = true;
-        }
-
-        return modified ? `<script ${newAttrs.trim()}>` : match;
+        // Clean up double spaces
+        newAttrs = newAttrs.replace(/\s+/g, ' ');
+        
+        return `<script${newAttrs}>`;
     });
 
     return output;
@@ -286,22 +287,16 @@ export function localizeCss(css, assetMap) {
 export function localizeJs(js, assetMap, renameMap = {}) {
     let output = localizeCss(js, assetMap); // Base asset URL replacement
     
-    // Rewrite imports to point to compiled JS files (e.g. import ... from "./App.jsx" -> "./App.js")
-    // Static imports/exports
-    output = output.replace(/(?:from|import)\s+(['"])([^'"]+)\1/g, (match, quote, url) => {
-        // Only touch if it looks like a local file import with extension
-        if ((url.startsWith('.') || url.startsWith('/')) && /\.[jt]sx$/i.test(url)) {
-             return match.replace(url, url.replace(/\.[jt]sx$/i, '.js'));
-        }
-        return match;
+    // 1. Static Imports/Exports: look for 'from "..."' or 'import "..."'
+    // Matches: from "./App.jsx" | import "./styles.css"
+    // Captures: 1=keyword, 2=space, 3=quote, 4=path, 5=ext, 6=quote
+    output = output.replace(/(from|import)(\s+)(['"])([^'"]+)(\.[jt]sx)(['"])/g, (match, kw, space, q, path, ext, q2) => {
+        return `${kw}${space}${q}${path}.js${q2}`;
     });
-    
-    // Dynamic imports
-    output = output.replace(/import\((['"])([^'"]+)\1\)/g, (match, quote, url) => {
-        if (/\.[jt]sx$/i.test(url)) {
-             return match.replace(url, url.replace(/\.[jt]sx$/i, '.js'));
-        }
-        return match;
+
+    // 2. Dynamic Imports: import("./App.jsx")
+    output = output.replace(/(import\()(['"])([^'"]+)(\.[jt]sx)(['"])/g, (match, prefix, q, path, ext, q2) => {
+        return `${prefix}${q}${path}.js${q2}`;
     });
 
     return output;
