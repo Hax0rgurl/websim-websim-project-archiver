@@ -262,7 +262,8 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
 
         // Ensure type="module" for any script that was likely JSX/ESM
         // If it has a src, we default to module to support import/export
-        if (/src=["']/i.test(newAttrs)) {
+        // EXCEPTION: websim.js must remain a blocking synchronous script (no type=module)
+        if (/src=["']/i.test(newAttrs) && !newAttrs.includes('websim.js')) {
              if (!/type=["']/i.test(newAttrs)) {
                  newAttrs = ' type="module"' + newAttrs;
              }
