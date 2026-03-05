@@ -108,6 +108,10 @@ export const WEBSIM_SHIM = `
             };
             return mockCollection;
         }
+        query(sql, params) {
+            console.log("[WebsimSocket] Mock query:", sql, params);
+            return this.collection("mock_query");
+        }
     }
     window.WebsimSocket = WebsimSocket;
 
