@@ -1,5 +1,5 @@
 export const WEBSIM_SHIM = `
-// WebSim API Shim for Local Execution with Custom API Keys
+// WebSim API Shim for Local Execution with Custom API Keys (OpenAI/Ollama Compatible)
 (function() {
     // ⚠️ BLOCK FILE PROTOCOL (CORS Security)
     if (window.location.protocol === 'file:') {
@@ -46,15 +46,28 @@ export const WEBSIM_SHIM = `
         });
         
         content.innerHTML = \`
-            <h2 style="margin-top:0;">WebSim Local Settings</h2>
+            <h2 style="margin-top:0;">WebSim Local AI Settings</h2>
             <p style="font-size:0.9rem; color:#94a3b8; margin-bottom:1rem;">
-                This project uses AI features. To enable them locally, please provide your own API keys. 
-                Keys are stored in your browser's LocalStorage.
+                Configure your LLM provider (OpenAI, Ollama, LM Studio, etc).
+                Settings are saved in your browser.
             </p>
+            
             <div style="margin-bottom:1rem;">
-                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">OpenAI API Key</label>
-                <input type="password" id="ws-openai-key" style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white;">
+                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">API Base URL</label>
+                <input type="text" id="ws-api-base" placeholder="http://localhost:11434/v1" style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white; box-sizing:border-box;">
+                <div style="font-size:0.7rem; color:#64748b; margin-top:2px;">Default: http://localhost:11434/v1 (Ollama)</div>
             </div>
+
+            <div style="margin-bottom:1rem;">
+                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">Model Name</label>
+                <input type="text" id="ws-model" placeholder="llama3" style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white; box-sizing:border-box;">
+            </div>
+
+            <div style="margin-bottom:1rem;">
+                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">API Key (Optional)</label>
+                <input type="password" id="ws-api-key" placeholder="sk-..." style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white; box-sizing:border-box;">
+            </div>
+
             <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
                 <button id="ws-close-btn" style="padding:0.5rem 1rem; border:none; background:transparent; color:#94a3b8; cursor:pointer;">Close</button>
                 <button id="ws-save-btn" style="padding:0.5rem 1rem; border:none; background:#3b82f6; color:white; border-radius:4px; cursor:pointer;">Save & Reload</button>
@@ -64,21 +77,31 @@ export const WEBSIM_SHIM = `
         modal.appendChild(content);
         document.body.appendChild(modal);
         
-        const savedKey = localStorage.getItem('websim_openai_key') || '';
-        document.getElementById('ws-openai-key').value = savedKey;
+        // Load Saved or Defaults
+        document.getElementById('ws-api-base').value = localStorage.getItem('websim_api_base') || 'http://localhost:11434/v1';
+        document.getElementById('ws-model').value = localStorage.getItem('websim_model') || 'llama3';
+        document.getElementById('ws-api-key').value = localStorage.getItem('websim_api_key') || '';
         
         document.getElementById('ws-close-btn').onclick = () => modal.remove();
         document.getElementById('ws-save-btn').onclick = () => {
-            const key = document.getElementById('ws-openai-key').value.trim();
-            if(key) localStorage.setItem('websim_openai_key', key);
-            else localStorage.removeItem('websim_openai_key');
+            const base = document.getElementById('ws-api-base').value.trim();
+            const model = document.getElementById('ws-model').value.trim();
+            const key = document.getElementById('ws-api-key').value.trim();
+            
+            if(base) localStorage.setItem('websim_api_base', base);
+            if(model) localStorage.setItem('websim_model', model);
+            if(key) localStorage.setItem('websim_api_key', key);
+            else localStorage.removeItem('websim_api_key');
+            
             location.reload();
         };
     }
 
     // --- Configuration ---
     const CONFIG = {
-        get openaiKey() { return localStorage.getItem('websim_openai_key'); }
+        get apiBase() { return localStorage.getItem('websim_api_base') || 'http://localhost:11434/v1'; },
+        get model() { return localStorage.getItem('websim_model') || 'llama3'; },
+        get apiKey() { return localStorage.getItem('websim_api_key'); }
     };
 
     // --- Mocks ---
@@ -158,21 +181,19 @@ export const WEBSIM_SHIM = `
         chat: {
             completions: {
                 create: async (params) => {
-                    if (!CONFIG.openaiKey) {
-                        showSettingsModal();
-                        throw new Error("Missing API Key. Please configure it in the settings.");
-                    }
-
-                    console.log("[WebSim Shim] Calling OpenAI...", params);
+                    const url = \`\${CONFIG.apiBase.replace(/\\/+$/, '')}/chat/completions\`;
+                    
+                    console.log("[WebSim Shim] Calling AI...", { url, model: CONFIG.model });
+                    
                     try {
-                        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+                        const res = await fetch(url, {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
-                                'Authorization': \`Bearer \${CONFIG.openaiKey}\`
+                                'Authorization': \`Bearer \${CONFIG.apiKey || 'dummy'}\`
                             },
                             body: JSON.stringify({
-                                model: "gpt-4o-mini", // Force a cheaper model for safety/speed
+                                model: CONFIG.model,
                                 messages: params.messages,
                                 temperature: params.temperature || 0.7,
                                 max_tokens: params.max_tokens,
@@ -182,7 +203,11 @@ export const WEBSIM_SHIM = `
 
                         if (!res.ok) {
                             const err = await res.text();
-                            throw new Error(\`OpenAI API Error: \${res.status} \${err}\`);
+                            // If user hasn't configured anything and it fails, show settings
+                            if (res.status === 401 || res.status === 404 || res.status === 403) {
+                                showSettingsModal();
+                            }
+                            throw new Error(\`AI API Error: \${res.status} \${err}\`);
                         }
 
                         const data = await res.json();
@@ -197,6 +222,10 @@ export const WEBSIM_SHIM = `
                         };
                     } catch (e) {
                         console.error("[WebSim Shim] Chat Error:", e);
+                        // If network error (Ollama not running or wrong port), show settings
+                        if (e.message.includes('Failed to fetch') || e.message.includes('NetworkError')) {
+                             showSettingsModal();
+                        }
                         alert("AI Chat Error: " + e.message);
                         throw e;
                     }
