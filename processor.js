@@ -42,25 +42,19 @@ export async function processProject(project, username, options) {
     } else {
         writer = {
             add: async (pathPrefix, files) => {
-                // If pathPrefix is empty, write to root. Otherwise create folder.
-                const target = pathPrefix ? localZip.folder(pathPrefix) : localZip;
+                const folder = localZip.folder(pathPrefix);
                 let addedSize = 0;
                 for (const [p, c] of Object.entries(files)) {
-                    target.file(p, c);
+                    folder.file(p, c);
                     addedSize += c.byteLength;
                 }
                 appState.totalProcessedBytes += addedSize;
                 ELEMENTS.statSize.textContent = formatBytes(appState.totalProcessedBytes);
             },
             finalize: async (projectPath, commitLogData, restoreScript) => {
-                // In Individual mode, we want the files at the ZIP root if it's a single export
-                // projectPath is usually the slug. If we ignore it, we write to root.
-                // However, we only ignore it for the "root export" logic. 
-                // Wait, the add() function above respects pathPrefix.
-                // We'll handle the root logic in the calling loop.
-                
-                if (commitLogData) localZip.file("commit_log.txt", commitLogData);
-                if (restoreScript) localZip.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
+                const target = projectPath ? localZip.folder(projectPath) : localZip;
+                if (commitLogData) target.file("commit_log.txt", commitLogData);
+                if (restoreScript) target.file("restore_git.sh", restoreScript, { unixPermissions: "755" });
                 
                 zipQueue.add(async () => {
                     logToUI(uiId, "Generating ZIP...", "success");
@@ -70,6 +64,7 @@ export async function processProject(project, username, options) {
                     const a = document.createElement('a');
                     a.href = URL.createObjectURL(blob);
                     
+                    // Theme-based Naming
                     const theme = localStorage.getItem('websim_archiver_theme');
                     let suffix = '';
                     if (theme === 'retro') suffix = '_retro';
@@ -86,14 +81,7 @@ export async function processProject(project, username, options) {
     console.log(`[Processor] Processing project: ${project.id} (slug: ${project.slug})`);
     
     try {
-        // Defines the folder name for batch mode. 
-        // For individual mode, we'll try to keep things at the root of the zip.
         const projectFolderName = project.slug || project.id || `project_${project.id}`;
-        
-        // Root path depends on mode. 
-        // Batch: use projectFolderName. 
-        // Individual: use empty string (root of zip).
-        const rootPath = (mode === 'batch') ? projectFolderName : "";
 
         // 1. DETERMINE REVISIONS
         let revisions = [];
@@ -166,12 +154,14 @@ export async function processProject(project, username, options) {
                 metaFiles['project_history.json'] = new TextEncoder().encode(JSON.stringify(revisions, null, 2));
              }
              try {
+                // Safely fetch full meta
                 const fullMeta = await getProjectById(project.id);
                 metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(fullMeta || project, null, 2));
              } catch(e) { 
+                console.warn(`[Processor] Failed to fetch full project meta for ${project.id}:`, e);
                 metaFiles['project_meta.json'] = new TextEncoder().encode(JSON.stringify(project, null, 2));
              }
-             await writer.add(rootPath, metaFiles);
+             await writer.add(`${projectFolderName}`, metaFiles);
         }
 
         let commitLog = "";
@@ -183,16 +173,9 @@ export async function processProject(project, username, options) {
             const rev = revisions[i];
             const vNum = rev.version;
             
-            // If individual mode, rootPath is empty.
-            // If latest only, goes to root. 
-            // If history, goes to revisions/X.
-            let targetPath;
-            if (isLatestOnly) {
-                targetPath = rootPath;
-            } else {
-                const sub = `revisions/${vNum}`;
-                targetPath = rootPath ? `${rootPath}/${sub}` : sub;
-            }
+            const targetPath = (isLatestOnly) 
+                ? `${projectFolderName}` 
+                : `${projectFolderName}/revisions/${vNum}`;
 
             const progressMsg = `Rev ${vNum} (${i+1}/${revisions.length})`;
             updateStatus(uiId, 'loading', progressMsg);
@@ -224,18 +207,38 @@ export async function processProject(project, username, options) {
                             const signal = controller.signal;
                             if (signal.aborted) throw new Error("Aborted before start");
 
-                            if (savePrompts) {
-                                try {
-                                    const revDetails = await getRevisionDetails(project.id, vNum);
-                                    const revData = revDetails.revision || revDetails;
-                                    files['revision_meta.json'] = new TextEncoder().encode(JSON.stringify(revData, null, 2));
-                                    const pText = revData.prompt || revData.ui_prompt;
-                                    if (typeof pText === 'string') {
-                                        files['prompt.txt'] = new TextEncoder().encode(pText);
-                                    }
-                                } catch(e) {
-                                    if (!isLatestOnly) files['meta_error.txt'] = new TextEncoder().encode(e.message);
+                            // Fetch Revision Details (Always needed for source code files in metadata)
+                            let revDetails = null;
+                            try {
+                                revDetails = await getRevisionDetails(project.id, vNum);
+                            } catch(e) {
+                                console.warn(`[Processor] Failed to get revision details for ${vNum}`, e);
+                            }
+
+                            if (revDetails && savePrompts) {
+                                const revData = revDetails.revision || revDetails;
+                                files['revision_meta.json'] = new TextEncoder().encode(JSON.stringify(revData, null, 2));
+                                const pText = revData.prompt || revData.ui_prompt;
+                                if (typeof pText === 'string') {
+                                    files['prompt.txt'] = new TextEncoder().encode(pText);
                                 }
+                            }
+
+                            // Extract Source Files from Metadata (common in React/multi-file projects)
+                            if (revDetails) {
+                                const revData = revDetails.revision || revDetails;
+                                if (revData.files) {
+                                    for (const [filename, fileData] of Object.entries(revData.files)) {
+                                        if (filename === 'index.html') continue; // Handled specially later to allow scraping
+                                        const content = typeof fileData === 'string' ? fileData : fileData.content;
+                                        if (content) {
+                                            files[filename] = new TextEncoder().encode(content);
+                                        }
+                                    }
+                                }
+                                // Also check for flat css/js fields
+                                if (revData.css && !files['style.css']) files['style.css'] = new TextEncoder().encode(revData.css);
+                                if (revData.js && !files['script.js']) files['script.js'] = new TextEncoder().encode(revData.js);
                             }
 
                             if (!skipAssets) {
@@ -243,6 +246,17 @@ export async function processProject(project, username, options) {
                                 
                                 // 1. Fetch HTML First (so we can scrape it)
                                 let htmlContent = await getProjectHtml(project.id, vNum, signal);
+
+                                // If HTML wasn't found via endpoints, check the revision files we just fetched
+                                if (!htmlContent && revDetails) {
+                                    const revData = revDetails.revision || revDetails;
+                                    if (revData.files && revData.files['index.html']) {
+                                        const f = revData.files['index.html'];
+                                        htmlContent = typeof f === 'string' ? f : f.content;
+                                    } else if (revData.html) {
+                                        htmlContent = revData.html;
+                                    }
+                                }
                                 
                                 // 2. Fetch Listed Assets
                                 const assetList = await getAssets(project.id, vNum, signal);
@@ -294,7 +308,29 @@ export async function processProject(project, username, options) {
                                     const jsFiles = Object.keys(files).filter(f => f.endsWith('.js') && !f.includes('websim.js'));
                                     if (jsFiles.length > 0) {
                                         const mainJs = jsFiles.find(f => f.includes('main') || f.includes('index') || f.includes('game')) || jsFiles[0];
-                                        const skeleton = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Restored Project</title><script src="./websim.js"></script></head><body><div id="root"></div><script type="module" src="./${mainJs}"></script></body></html>`;
+                                        const skeleton = `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Restored Project</title>
+    <script type="importmap">
+    {
+        "imports": {
+            "react": "https://esm.sh/react@18.2.0",
+            "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+            "react-dom": "https://esm.sh/react-dom@18.2.0",
+            "three": "https://esm.sh/three@0.160.0",
+            "lucide-react": "https://esm.sh/lucide-react@0.294.0"
+        }
+    }
+    </script>
+    <script src="./websim.js"></script>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="module" src="./${mainJs}"></script>
+</body>
+</html>`;
                                         files['index.html'] = new TextEncoder().encode(skeleton);
                                         logToUI(uiId, `Generated skeleton HTML linking to ${mainJs}`, 'warn');
                                     } else {
@@ -314,15 +350,12 @@ export async function processProject(project, username, options) {
                             // Write to revision folder
                             await writer.add(targetPath, files);
                             
-                            // ROOT EXPORT: If this is the latest version, write to root as well.
-                            // We do this to ensure the ZIP is "Playable" immediately upon extraction.
+                            // ROOT EXPORT: If this is the latest version, write to root as well
+                            // If isLatestOnly is true, targetPath is already root (projectFolderName).
+                            // If !isLatestOnly, targetPath is .../revisions/X. We want to duplicate to .../
                             if (!isLatestOnly && (i === revisions.length - 1)) {
                                 console.log(`[Processor] Copying Revision ${vNum} to Project Root...`);
-                                // Ensure index.html exists for root export
-                                if (!files['index.html']) {
-                                    logToUI(uiId, "Warning: Root export missing index.html", "warn");
-                                }
-                                await writer.add(rootPath, files);
+                                await writer.add(`${projectFolderName}`, files);
                             }
 
                             return { ok: true };
@@ -378,7 +411,7 @@ export async function processProject(project, username, options) {
         if (!isLatestOnly) {
              const readme = generateReadme(project.title || project.slug, revisions.length);
              const gitignore = `revisions/\nrestore_git.sh\ncommit_log.txt\n.DS_Store\n`;
-             await writer.add(rootPath, {
+             await writer.add(`${projectFolderName}`, {
                  'README.md': new TextEncoder().encode(readme),
                  '.gitignore': new TextEncoder().encode(gitignore)
              });
@@ -386,13 +419,12 @@ export async function processProject(project, username, options) {
 
         if (mode === 'individual') {
             const script = (!isLatestOnly) ? generateGitRestoreScript() : null;
-            // finalize() ignores first arg if we handled paths in add(), but we pass rootPath just in case logic changes
-            await writer.finalize(rootPath, commitLog, script);
+            await writer.finalize(projectFolderName, commitLog, script);
         } else {
             const metaFiles = {};
             if (commitLog) metaFiles['commit_log.txt'] = new TextEncoder().encode(commitLog);
             if (!isLatestOnly) metaFiles['restore_git.sh'] = new TextEncoder().encode(generateGitRestoreScript());
-            await writer.add(rootPath, metaFiles);
+            await writer.add(projectFolderName, metaFiles);
             updateStatus(uiId, 'done', 'Packaged');
         }
 

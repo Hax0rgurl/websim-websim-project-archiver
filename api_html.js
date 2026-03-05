@@ -7,37 +7,6 @@ export async function getProjectHtml(projectId, version, signal) {
         return null;
     }
 
-    // Helper: Recursive Search for HTML content
-    const findHtmlRecursively = (obj, depth = 0) => {
-        if (!obj || depth > 4) return null;
-        if (typeof obj === 'string') {
-            const trimmed = obj.trim();
-            if (trimmed.length > 50 && (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html'))) return obj;
-            return null;
-        }
-        if (typeof obj !== 'object') return null;
-        const keys = ['html', 'index.html', 'content', 'source', 'code'];
-        for (const key of keys) {
-            if (obj[key]) {
-                const val = obj[key];
-                if (typeof val === 'string') {
-                    if (val.trim().startsWith('<!DOCTYPE') || val.trim().startsWith('<html')) return val;
-                    if (val.trim().startsWith('{')) {
-                         try {
-                             const parsed = JSON.parse(val);
-                             const found = findHtmlRecursively(parsed, depth + 1);
-                             if (found) return found;
-                         } catch(e) {}
-                    }
-                } else if (typeof val === 'object') {
-                    const found = findHtmlRecursively(val, depth + 1);
-                    if (found) return found;
-                }
-            }
-        }
-        return null;
-    };
-
     // Combine signals helper
     const createSignal = (timeoutMs) => {
         const controller = new AbortController();
@@ -68,20 +37,45 @@ export async function getProjectHtml(projectId, version, signal) {
             console.log(`[API] Revision Metadata Keys: [${Object.keys(rev).join(', ')}]`);
             if (rev.content) console.log(`[API] rev.content keys/type: ${typeof rev.content === 'object' ? JSON.stringify(Object.keys(rev.content)) : typeof rev.content}`);
             
-            // Use recursive finder to locate HTML in the mess of API responses
-            const foundHtml = findHtmlRecursively(rev);
-            if (foundHtml) {
-                console.log(`[API] 🎯 Found HTML via recursive search (len: ${foundHtml.length})`);
-                return foundHtml;
+            // Check common fields where HTML content might be stored
+            if (rev.html) return rev.html;
+            
+            if (rev.content) {
+                if (typeof rev.content === 'string') {
+                    // Detect if content is actually stringified JSON wrapper
+                    if (rev.content.trim().startsWith('{')) {
+                        try {
+                            const parsed = JSON.parse(rev.content);
+                            if (parsed.html) return parsed.html;
+                            if (parsed.content) return parsed.content;
+                        } catch(e) {}
+                    }
+                    return rev.content;
+                }
+                if (rev.content.html) return rev.content.html;
+            }
+            // 1.1 Check files map in metadata (common in newer API responses)
+            if (rev.files && typeof rev.files === 'object') {
+                // Sometimes it's files.index.html or files['index.html']
+                const f = rev.files['index.html'] || rev.files['index'];
+                if (f) {
+                     if (typeof f === 'string') return f;
+                     if (f.content) return f.content;
+                }
+            }
+            // Extra fallback fields for various API versions
+            if (rev.source) return rev.source;
+            if (rev.code) return rev.code;
+            if (rev.files && rev.files['index.html']) {
+                 const f = rev.files['index.html'];
+                 return typeof f === 'string' ? f : f.content;
             }
         }
     } catch (e) {
         console.warn("[API] Revision metadata fetch error:", e);
     }
 
-
-    
-    // 3. Fallback: Dedicated HTML Endpoint
+    // 2. Fallback: Dedicated HTML Endpoint
     try {
         console.log(`[API] Attempting fallback to direct HTML endpoint...`);
         // Remove Content-Type header to avoid 403 on some endpoints
