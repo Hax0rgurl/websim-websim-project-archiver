@@ -112,18 +112,31 @@ export async function getAssets(projectId, version, signal) {
 export async function getAssetContent(projectId, version, path) {
     const ab = await fetchRaw(`/projects/${projectId}/revisions/${version}/assets/${encodeURIComponent(path)}/content`);
     try {
-        // If it's a very small file, check if it's JSON wrapper
-        if (ab.byteLength < 5000) {
-            const text = new TextDecoder().decode(ab);
-            if (text.trim().startsWith('{')) {
-                const json = JSON.parse(text);
-                const content = json.content || json.data;
-                if (content && typeof content === 'string') {
-                    return new TextEncoder().encode(content).buffer;
+        // Check for JSON wrapper { "content": "..." } commonly used by API for text files
+        // Increased limit to 5MB to handle large source files (like the app.jsx in logs)
+        if (ab.byteLength < 5 * 1024 * 1024) { 
+            const view = new Uint8Array(ab);
+            // Check for '{' (0x7B) allowing for some whitespace at start
+            let start = 0;
+            while(start < 10 && start < view.length && view[start] <= 32) start++;
+            
+            if (start < view.length && view[start] === 0x7B) {
+                const text = new TextDecoder().decode(ab);
+                // Heuristic to avoid parsing every binary file that starts with {
+                if (text.includes('"content"') || text.includes('"data"')) {
+                    try {
+                        const json = JSON.parse(text);
+                        const content = json.content || json.data;
+                        if (typeof content === 'string') {
+                            return new TextEncoder().encode(content).buffer;
+                        }
+                    } catch(e) { /* Ignore parse errors on binaries */ }
                 }
             }
         }
-    } catch(e) {}
+    } catch(e) {
+        console.warn("[WebSimAPI] Asset unwrap check failed", e);
+    }
     return ab;
 }
 

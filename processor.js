@@ -280,7 +280,19 @@ export async function processProject(project, username, options) {
                                         if (/\.[jt]sx$/i.test(path)) {
                                             try {
                                                 logToUI(uiId, `Compiling ${path}...`);
-                                                const raw = new TextDecoder().decode(files[path]);
+                                                let raw = new TextDecoder().decode(files[path]);
+                                                
+                                                // Fallback: Unwrap JSON if API wrapper leaked through (double safety)
+                                                // This handles cases where file size exceeds api_assets limit or detection fails
+                                                if (raw.trim().startsWith('{"content":')) {
+                                                    try {
+                                                        const json = JSON.parse(raw);
+                                                        if (typeof json.content === 'string') raw = json.content;
+                                                    } catch(e) {
+                                                        // Failed to unwrap, Babel will likely fail next, but we tried.
+                                                    }
+                                                }
+
                                                 // Transform JSX -> JS
                                                 // We use 'react' preset to strip JSX/Typescript. 
                                                 // We do NOT use 'env' to ensure we keep native ES Modules (import/export).
