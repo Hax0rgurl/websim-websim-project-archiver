@@ -125,9 +125,13 @@ To run this project, you MUST use a local web server because browsers block mode
 2. Install the **Live Server** extension.
 3. Right-click \`index.html\` and select "Open with Live Server".
 
-**Command Line alternatives (run in this folder):**
-- **Python:** \`python -m http.server 8000\` (then open http://localhost:8000)
-- **Node.js:** \`npx serve\`
+**Command Line alternatives:**
+WARNING: You must run these commands INSIDE this extracted folder. If you run them in your main Downloads or Root folder, you will just see a list of your computer's files!
+
+1. Open your Terminal or Command Prompt.
+2. Type \`cd \` (with a space after it), then drag this extracted folder into the terminal window and hit Enter.
+3. Run this command: \`python -m http.server 8000\`
+4. Open http://localhost:8000 in your web browser.
 
 *Note: A \`websim.js\` shim has been included to mock basic WebSim APIs (user auth, image gen, database).*
 
