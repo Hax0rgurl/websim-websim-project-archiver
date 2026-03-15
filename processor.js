@@ -5,7 +5,7 @@ import { getAllProjectRevisions, getProjectById, getRevisionDetails } from './ap
 import { updateProjectStatus } from './db.js';
 import { appState } from './state.js';
 import { updateStatus, logToUI, ELEMENTS } from './ui.js';
-import { batchManager, zipQueue, generateReadme, generateGitRestoreScript } from './zip_manager.js';
+import { batchManager, zipQueue, generateReadme, generateGitRestoreScript, generateWindowsServerScript, generateMacServerScript } from './zip_manager.js';
 import { formatBytes } from './utils.js';
 import { WEBSIM_SHIM, localizeHtml, localizeJs, localizeCss } from './localizer.js';
 
@@ -471,6 +471,12 @@ export async function processProject(project, username, options) {
                  '.gitignore': new TextEncoder().encode(gitignore)
              });
         }
+
+        // Add easy-start server scripts to the root of every project
+        await writer.add(`${projectFolderName}`, {
+            'start_server.bat': new TextEncoder().encode(generateWindowsServerScript()),
+            'start_server.command': new TextEncoder().encode(generateMacServerScript())
+        });
 
         if (mode === 'individual') {
             const script = (!isLatestOnly) ? generateGitRestoreScript() : null;

@@ -15,21 +15,30 @@ export const WEBSIM_SHIM = `
                 <div style="display:grid; grid-template-columns: 1fr; gap:1rem; max-width:600px; width:100%; text-align:left; margin-bottom:2rem;">
                     
                     <div style="background:#1e293b; padding:1.5rem; border-radius:8px; border:1px solid #334155;">
-                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 1: VS Code (Recommended)</h3>
-                        <p style="margin:0.5rem 0; color:#94a3b8; font-size:0.9rem;">If you use Visual Studio Code, install the <strong>Live Server</strong> extension. Right-click <code>index.html</code> and select "Open with Live Server".</p>
+                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 1: Easy Double-Click (Windows)</h3>
+                        <p style="margin:0.5rem 0; color:#94a3b8; font-size:0.9rem;">
+                            Go to the extracted folder and simply double-click <strong><code>start_server.bat</code></strong>. It will open the server for you automatically!
+                        </p>
                     </div>
 
                     <div style="background:#1e293b; padding:1.5rem; border-radius:8px; border:1px solid #334155;">
-                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 2: Python (Mac/Windows)</h3>
-                        <p style="margin:0.5rem 0; color:#94a3b8; font-size:0.9rem;">Open your Terminal or Command Prompt in this folder and run:</p>
-                        <code style="display:block; background:#0f172a; padding:0.75rem; border-radius:4px; color:#e2e8f0; margin-top:0.5rem; user-select:all; font-family:monospace;">python -m http.server 8000</code>
+                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 2: Terminal / Command Prompt</h3>
+                        <div style="margin:0.5rem 0; color:#94a3b8; font-size:0.9rem;">
+                            <p style="margin-top:0; color:#f8fafc; font-weight:bold;">CRITICAL: You MUST navigate to the extracted folder first!</p>
+                            <ol style="padding-left:1.2rem; margin-bottom:0.5rem; line-height:1.5;">
+                                <li>Open your Terminal or Command Prompt.</li>
+                                <li>Type <code>cd </code> (make sure there is a space after cd)</li>
+                                <li><strong>Drag and drop the extracted project folder</strong> into the terminal window, then press Enter.</li>
+                                <li>Once inside the correct folder, run:</li>
+                            </ol>
+                        </div>
+                        <code style="display:block; background:#0f172a; padding:0.75rem; border-radius:4px; color:#e2e8f0; margin-top:0.5rem; user-select:all; font-family:monospace;">python3 -m http.server 8000</code>
                         <p style="margin:0.5rem 0 0 0; color:#94a3b8; font-size:0.9rem;">Then open <a href="http://localhost:8000" style="color:#38bdf8;">http://localhost:8000</a> in your browser.</p>
                     </div>
                     
                     <div style="background:#1e293b; padding:1.5rem; border-radius:8px; border:1px solid #334155;">
-                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 3: Node.js</h3>
-                        <p style="margin:0.5rem 0; color:#94a3b8; font-size:0.9rem;">If you have Node.js installed, open Terminal in this folder and run:</p>
-                        <code style="display:block; background:#0f172a; padding:0.75rem; border-radius:4px; color:#e2e8f0; margin-top:0.5rem; user-select:all; font-family:monospace;">npx serve</code>
+                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 3: VS Code</h3>
+                        <p style="margin:0.5rem 0; color:#94a3b8; font-size:0.9rem;">If you use Visual Studio Code, install the <strong>Live Server</strong> extension. Right-click <code>index.html</code> and select "Open with Live Server".</p>
                     </div>
 
                 </div>
@@ -356,6 +365,12 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
 export function localizeCss(css, assetMap) {
     if (!css) return css;
     let output = css;
+    
+    // Fix absolute root paths in CSS (e.g., url("/img.png"))
+    output = output.replace(/url\(['"]?\/([^/'"][^"'\)]*)['"]?\)/gi, (match, path) => {
+        return `url("./${path}")`;
+    });
+    
     const urls = Object.keys(assetMap).sort((a, b) => b.length - a.length);
     for (const url of urls) {
         if (!url) continue;
@@ -370,6 +385,15 @@ export function localizeCss(css, assetMap) {
 export function localizeJs(js, assetMap, renameMap = {}) {
     let output = localizeCss(js, assetMap); // Base asset URL replacement
     
+    // 0. Fix Root-Relative Imports in JS
+    // Changes: import x from "/file.js" -> import x from "./file.js"
+    output = output.replace(/(from|import)(\s+)(['"])\/([^'"]+)(['"])/g, (match, kw, space, q, path, q2) => {
+        return `${kw}${space}${q}./${path}${q2}`;
+    });
+    output = output.replace(/(import\()(['"])\/([^'"]+)(['"])/g, (match, prefix, q, path, q2) => {
+        return `${prefix}${q}./${path}${q2}`;
+    });
+
     // 1. Static Imports/Exports: look for 'from "..."' or 'import "..."'
     // Matches: from "./App.jsx" | import "./styles.css"
     // Captures: 1=keyword, 2=space, 3=quote, 4=path, 5=ext, 6=quote
