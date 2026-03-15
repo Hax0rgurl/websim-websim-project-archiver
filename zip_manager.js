@@ -119,6 +119,18 @@ export const generateReadme = (title, count) => `# ${title || 'WebSim Project'}
 - **Total Versions:** ${count}
 - **Archived on:** ${new Date().toLocaleString()}
 
+## Setting up Local AI (Ollama)
+By default, web browsers block web apps from talking to local servers due to strict CORS (Cross-Origin Resource Sharing) security policies. 
+To use Ollama with this exported app, you **MUST** restart Ollama to allow local browser connections.
+
+**Mac / Linux:**
+Open a new terminal window and run:
+\`OLLAMA_ORIGINS="*" ollama serve\`
+
+**Windows (Command Prompt):**
+Open Command Prompt and run:
+\`set OLLAMA_ORIGINS="*" && ollama serve\`
+
 ## Local Execution
 To run this project, you MUST use a local web server because browsers block modern JavaScript imports via the \`file://\` protocol.
 

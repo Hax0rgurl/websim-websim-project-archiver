@@ -99,6 +99,12 @@ export const WEBSIM_SHIM = `
                 <input type="password" id="ws-api-key" placeholder="sk-..." style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white; box-sizing:border-box;">
             </div>
 
+            <div style="margin-bottom:1.5rem; padding:0.75rem; background:rgba(239,68,68,0.1); border:1px solid #ef4444; border-radius:4px; font-size:0.8rem; color:#f8fafc; line-height:1.4;">
+                <strong style="color:#fca5a5;">⚠️ OLLAMA USERS (CORS ERROR)</strong><br>
+                If the AI is not responding, your browser is blocking the connection. You MUST restart Ollama with CORS enabled. Open a new terminal and run:<br>
+                <code style="display:block; margin-top:0.4rem; background:#0f172a; padding:0.4rem; color:#38bdf8; border-radius:4px;">OLLAMA_ORIGINS="*" ollama serve</code>
+            </div>
+
             <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
                 <button id="ws-close-btn" style="padding:0.5rem 1rem; border:none; background:transparent; color:#94a3b8; cursor:pointer;">Close</button>
                 <button id="ws-save-btn" style="padding:0.5rem 1rem; border:none; background:#3b82f6; color:white; border-radius:4px; cursor:pointer;">Save & Reload</button>
@@ -255,9 +261,11 @@ export const WEBSIM_SHIM = `
                         console.error("[WebSim Shim] Chat Error:", e);
                         // If network error (Ollama not running or wrong port), show settings
                         if (e.message.includes('Failed to fetch') || e.message.includes('NetworkError')) {
+                             alert("Connection to AI failed! \\n\\nIf using Ollama, this is usually a CORS error. You must enable CORS for browsers to connect.\\n\\nRestart Ollama in your terminal with:\\nOLLAMA_ORIGINS='*' ollama serve");
                              showSettingsModal();
+                        } else {
+                             alert("AI Chat Error: " + e.message);
                         }
-                        alert("AI Chat Error: " + e.message);
                         throw e;
                     }
                 }
