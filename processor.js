@@ -60,7 +60,7 @@ export async function processProject(project, username, options) {
                 
                 zipQueue.add(async () => {
                     logToUI(uiId, "Generating ZIP...", "success");
-                    const blob = await localZip.generateAsync({ type: "blob" });
+                    const blob = await localZip.generateAsync({ type: "blob", platform: "UNIX" });
                     logToUI(uiId, `Saving ZIP (${formatBytes(blob.size)})...`, "success");
                     
                     const a = document.createElement('a');

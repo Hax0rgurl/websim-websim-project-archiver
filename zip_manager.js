@@ -50,7 +50,7 @@ export const batchManager = {
         if (this.btnRef) this.btnRef.textContent = `Saving Part ${this.part}...`;
         
         try {
-            const content = await this.zip.generateAsync({ type: "blob" });
+            const content = await this.zip.generateAsync({ type: "blob", platform: "UNIX" });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(content);
             a.download = `${this.username}_part${this.part}.zip`;
@@ -73,7 +73,7 @@ export const batchManager = {
         
         if (this.btnRef) this.btnRef.textContent = "Saving Final Zip...";
         try {
-            const content = await this.zip.generateAsync({ type: "blob" }, (meta) => {
+            const content = await this.zip.generateAsync({ type: "blob", platform: "UNIX" }, (meta) => {
                 if (statElement) statElement.textContent = `Zipping: ${meta.percent.toFixed(1)}%`;
             });
             const a = document.createElement('a');
