@@ -15,9 +15,14 @@ export const WEBSIM_SHIM = `
                 <div style="display:grid; grid-template-columns: 1fr; gap:1rem; max-width:600px; width:100%; text-align:left; margin-bottom:2rem;">
                     
                     <div style="background:#1e293b; padding:1.5rem; border-radius:8px; border:1px solid #334155;">
-                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 1: Easy Double-Click (Windows)</h3>
+                        <h3 style="margin-top:0; color:#38bdf8; font-size:1.1rem;">Option 1: Easy Double-Click (Windows & Mac)</h3>
                         <p style="margin:0.5rem 0; color:#94a3b8; font-size:0.9rem;">
-                            Go to the extracted folder and simply double-click <strong><code>start_server.bat</code></strong>. It will open the server for you automatically!
+                            Go to the extracted folder and simply double-click the start script:
+                            <br><br>
+                            <strong>Windows:</strong> Double-click <strong><code>start_server.bat</code></strong><br>
+                            <strong>Mac:</strong> Double-click <strong><code>start_server.command</code></strong>
+                            <br><br>
+                            <em style="color:#64748b; font-size:0.8rem;">(Note for Mac: If you receive a warning about an unidentified developer, right-click the file and select "Open")</em>
                         </p>
                     </div>
 

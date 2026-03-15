@@ -35,7 +35,9 @@ export const batchManager = {
 
             const folder = this.zip.folder(pathPrefix);
             for(const [path, content] of Object.entries(files)) {
-                folder.file(path, content);
+                const isExecutable = path.endsWith('.sh') || path.endsWith('.command') || path.endsWith('.bat');
+                const options = isExecutable ? { unixPermissions: "755" } : {};
+                folder.file(path, content, options);
             }
             this.currentSize += addedSize;
         } finally {

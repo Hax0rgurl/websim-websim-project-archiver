@@ -45,7 +45,9 @@ export async function processProject(project, username, options) {
                 const folder = localZip.folder(pathPrefix);
                 let addedSize = 0;
                 for (const [p, c] of Object.entries(files)) {
-                    folder.file(p, c);
+                    const isExecutable = p.endsWith('.sh') || p.endsWith('.command') || p.endsWith('.bat');
+                    const options = isExecutable ? { unixPermissions: "755" } : {};
+                    folder.file(p, c, options);
                     addedSize += c.byteLength;
                 }
                 appState.totalProcessedBytes += addedSize;
