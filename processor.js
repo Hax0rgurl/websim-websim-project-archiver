@@ -325,10 +325,10 @@ export async function processProject(project, username, options) {
                                                 if (newPath !== path) delete files[path];
                                                 
                                             } catch (err) {
-                                                console.warn(`[Processor] Babel compilation skipped for ${path}:`, err);
-                                                logToUI(uiId, `⚠ Babel skipped ${path} (source preserved)`, 'warn');
-                                                // Keep the original .jsx file since compilation failed
-                                                // The file will work in a bundler-based environment
+                                                console.warn(`[Processor] Babel failed for ${path}:`, err);
+                                                logToUI(uiId, `Babel Error ${path}: ${err.message}`, 'error');
+                                                // We deliberately DO NOT delete the original file on error
+                                                // so the user at least gets the source code in the zip.
                                             }
                                         }
                                     }

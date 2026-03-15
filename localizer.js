@@ -1,28 +1,6 @@
 export const WEBSIM_SHIM = `
-// WebSim API Shim for Local Execution with Custom API Keys (OpenAI/Ollama Compatible)
+// WebSim API Shim for Local Execution with Custom API Keys
 (function() {
-    // ⚠️ BLOCK FILE PROTOCOL (CORS Security)
-    if (window.location.protocol === 'file:') {
-        const msg = \`
-            <div style="font-family:sans-serif; color:white; background:#0f172a; position:fixed; inset:0; z-index:99999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:2rem; text-align:center;">
-                <h1 style="color:#ef4444; font-size:2rem; margin-bottom:1rem;">⚠️ Local Execution Error</h1>
-                <p style="max-width:600px; line-height:1.5; color:#cbd5e1; margin-bottom:2rem;">
-                    Browsers block modern JavaScript modules from running directly via the file system (<code>file://</code>).
-                    <br><br>
-                    You <strong>MUST</strong> use a local web server to run this project.
-                </p>
-                <div style="background:#1e293b; padding:1.5rem; border-radius:8px; text-align:left; border:1px solid #334155;">
-                    <code style="display:block; color:#38bdf8; margin-bottom:0.5rem;">python3 -m http.server</code>
-                    <code style="display:block; color:#38bdf8;">npx serve</code>
-                </div>
-                <p style="margin-top:2rem; color:#64748b;">Then open <a href="http://localhost:8000" style="color:#38bdf8;">http://localhost:8000</a></p>
-            </div>
-        \`;
-        // Nuke the page
-        document.documentElement.innerHTML = msg;
-        throw new Error("Execution stopped: file:// protocol detected. Please use a local server.");
-    }
-
     console.log("[WebSim Shim] Initializing local environment...");
     
     // --- UI Helpers for Settings ---
@@ -46,28 +24,15 @@ export const WEBSIM_SHIM = `
         });
         
         content.innerHTML = \`
-            <h2 style="margin-top:0;">WebSim Local AI Settings</h2>
+            <h2 style="margin-top:0;">WebSim Local Settings</h2>
             <p style="font-size:0.9rem; color:#94a3b8; margin-bottom:1rem;">
-                Configure your LLM provider (OpenAI, Ollama, LM Studio, etc).
-                Settings are saved in your browser.
+                This project uses AI features. To enable them locally, please provide your own API keys. 
+                Keys are stored in your browser's LocalStorage.
             </p>
-            
             <div style="margin-bottom:1rem;">
-                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">API Base URL</label>
-                <input type="text" id="ws-api-base" placeholder="http://localhost:11434/v1" style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white; box-sizing:border-box;">
-                <div style="font-size:0.7rem; color:#64748b; margin-top:2px;">Default: http://localhost:11434/v1 (Ollama)</div>
+                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">OpenAI API Key</label>
+                <input type="password" id="ws-openai-key" style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white;">
             </div>
-
-            <div style="margin-bottom:1rem;">
-                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">Model Name</label>
-                <input type="text" id="ws-model" placeholder="llama3" style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white; box-sizing:border-box;">
-            </div>
-
-            <div style="margin-bottom:1rem;">
-                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">API Key (Optional)</label>
-                <input type="password" id="ws-api-key" placeholder="sk-..." style="width:100%; padding:0.5rem; border-radius:4px; border:1px solid #334155; background:#0f172a; color:white; box-sizing:border-box;">
-            </div>
-
             <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
                 <button id="ws-close-btn" style="padding:0.5rem 1rem; border:none; background:transparent; color:#94a3b8; cursor:pointer;">Close</button>
                 <button id="ws-save-btn" style="padding:0.5rem 1rem; border:none; background:#3b82f6; color:white; border-radius:4px; cursor:pointer;">Save & Reload</button>
@@ -77,31 +42,21 @@ export const WEBSIM_SHIM = `
         modal.appendChild(content);
         document.body.appendChild(modal);
         
-        // Load Saved or Defaults
-        document.getElementById('ws-api-base').value = localStorage.getItem('websim_api_base') || 'http://localhost:11434/v1';
-        document.getElementById('ws-model').value = localStorage.getItem('websim_model') || 'llama3';
-        document.getElementById('ws-api-key').value = localStorage.getItem('websim_api_key') || '';
+        const savedKey = localStorage.getItem('websim_openai_key') || '';
+        document.getElementById('ws-openai-key').value = savedKey;
         
         document.getElementById('ws-close-btn').onclick = () => modal.remove();
         document.getElementById('ws-save-btn').onclick = () => {
-            const base = document.getElementById('ws-api-base').value.trim();
-            const model = document.getElementById('ws-model').value.trim();
-            const key = document.getElementById('ws-api-key').value.trim();
-            
-            if(base) localStorage.setItem('websim_api_base', base);
-            if(model) localStorage.setItem('websim_model', model);
-            if(key) localStorage.setItem('websim_api_key', key);
-            else localStorage.removeItem('websim_api_key');
-            
+            const key = document.getElementById('ws-openai-key').value.trim();
+            if(key) localStorage.setItem('websim_openai_key', key);
+            else localStorage.removeItem('websim_openai_key');
             location.reload();
         };
     }
 
     // --- Configuration ---
     const CONFIG = {
-        get apiBase() { return localStorage.getItem('websim_api_base') || 'http://localhost:11434/v1'; },
-        get model() { return localStorage.getItem('websim_model') || 'llama3'; },
-        get apiKey() { return localStorage.getItem('websim_api_key'); }
+        get openaiKey() { return localStorage.getItem('websim_openai_key'); }
     };
 
     // --- Mocks ---
@@ -153,13 +108,6 @@ export const WEBSIM_SHIM = `
             };
             return mockCollection;
         }
-        query(sql, params) {
-            console.log("[WebsimSocket] Mock query:", sql, params);
-            const col = this.collection("mock_query");
-            // Allow await room.query(...) to return the list directly, while keeping collection methods
-            col.then = (resolve) => resolve(col.getList());
-            return col;
-        }
     }
     window.WebsimSocket = WebsimSocket;
 
@@ -181,19 +129,21 @@ export const WEBSIM_SHIM = `
         chat: {
             completions: {
                 create: async (params) => {
-                    const url = \`\${CONFIG.apiBase.replace(/\\/+$/, '')}/chat/completions\`;
-                    
-                    console.log("[WebSim Shim] Calling AI...", { url, model: CONFIG.model });
-                    
+                    if (!CONFIG.openaiKey) {
+                        showSettingsModal();
+                        throw new Error("Missing API Key. Please configure it in the settings.");
+                    }
+
+                    console.log("[WebSim Shim] Calling OpenAI...", params);
                     try {
-                        const res = await fetch(url, {
+                        const res = await fetch('https://api.openai.com/v1/chat/completions', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
-                                'Authorization': \`Bearer \${CONFIG.apiKey || 'dummy'}\`
+                                'Authorization': \`Bearer \${CONFIG.openaiKey}\`
                             },
                             body: JSON.stringify({
-                                model: CONFIG.model,
+                                model: "gpt-4o-mini", // Force a cheaper model for safety/speed
                                 messages: params.messages,
                                 temperature: params.temperature || 0.7,
                                 max_tokens: params.max_tokens,
@@ -203,11 +153,7 @@ export const WEBSIM_SHIM = `
 
                         if (!res.ok) {
                             const err = await res.text();
-                            // If user hasn't configured anything and it fails, show settings
-                            if (res.status === 401 || res.status === 404 || res.status === 403) {
-                                showSettingsModal();
-                            }
-                            throw new Error(\`AI API Error: \${res.status} \${err}\`);
+                            throw new Error(\`OpenAI API Error: \${res.status} \${err}\`);
                         }
 
                         const data = await res.json();
@@ -222,10 +168,6 @@ export const WEBSIM_SHIM = `
                         };
                     } catch (e) {
                         console.error("[WebSim Shim] Chat Error:", e);
-                        // If network error (Ollama not running or wrong port), show settings
-                        if (e.message.includes('Failed to fetch') || e.message.includes('NetworkError')) {
-                             showSettingsModal();
-                        }
                         alert("AI Chat Error: " + e.message);
                         throw e;
                     }
@@ -240,7 +182,11 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
     if (!html) return html;
     let output = html;
     
-    // 1. Inject Import Map FIRST (at top of <head>, before any module scripts)
+    // 1. Inject Shim
+    // Try to inject before the first module script or in head
+    const shimTag = '<script src="./websim.js"></script>';
+    
+    // Inject Import Map if missing
     if (!output.includes('<script type="importmap">')) {
         const defaultMap = `
     <script type="importmap">
@@ -255,25 +201,14 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
         }
     }
     </script>`;
-        
-        // Inject after <title> if present, otherwise immediately after <head>
-        if (output.includes('</title>')) {
-            output = output.replace('</title>', `</title>${defaultMap}`);
-        } else if (output.includes('<head>')) {
+        if (output.includes('<head>')) {
             output = output.replace('<head>', `<head>${defaultMap}`);
         } else {
              output = defaultMap + '\n' + output;
         }
     }
-    
-    // 2. Inject websim.js Shim LAST (at bottom of <head>, after importmap)
-    const shimTag = '<script src="./websim.js"></script>';
-    
-    if (output.includes('</head>')) {
-        // Inject before closing </head> tag to ensure it comes after importmap
-        output = output.replace('</head>', `    ${shimTag}\n</head>`);
-    } else if (output.includes('<head>')) {
-        // Fallback if no closing </head> found
+
+    if (output.includes('<head>')) {
         output = output.replace('<head>', `<head>\n    ${shimTag}`);
     } else if (output.includes('<!DOCTYPE html>')) {
         output = output.replace('<!DOCTYPE html>', `<!DOCTYPE html>\n${shimTag}`);
@@ -320,8 +255,7 @@ export function localizeHtml(html, assetMap, renameMap = {}) {
 
         // Ensure type="module" for any script that was likely JSX/ESM
         // If it has a src, we default to module to support import/export
-        // EXCEPTION: websim.js must remain a blocking synchronous script (no type=module)
-        if (/src=["']/i.test(newAttrs) && !newAttrs.includes('websim.js')) {
+        if (/src=["']/i.test(newAttrs)) {
              if (!/type=["']/i.test(newAttrs)) {
                  newAttrs = ' type="module"' + newAttrs;
              }
