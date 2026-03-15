@@ -118,12 +118,18 @@ export const generateReadme = (title, count) => `# ${title || 'WebSim Project'}
 - **Archived on:** ${new Date().toLocaleString()}
 
 ## Local Execution
-To run this project:
-1. You MUST use a local web server (due to ESM imports/CORS).
-   - Python: \`python3 -m http.server\`
-   - Node: \`npx serve\`
-2. Open \`index.html\` through the server (e.g. \`http://localhost:8000\`).
-3. A \`websim.js\` shim has been included to mock basic WebSim APIs (user auth, image gen).
+To run this project, you MUST use a local web server because browsers block modern JavaScript imports via the \`file://\` protocol.
+
+**Easiest way:**
+1. Open this folder in **VS Code**.
+2. Install the **Live Server** extension.
+3. Right-click \`index.html\` and select "Open with Live Server".
+
+**Command Line alternatives (run in this folder):**
+- **Python:** \`python -m http.server 8000\` (then open http://localhost:8000)
+- **Node.js:** \`npx serve\`
+
+*Note: A \`websim.js\` shim has been included to mock basic WebSim APIs (user auth, image gen, database).*
 
 ## How to restore Git History
 This folder contains the raw data needed to reconstruct the git history of your project.
